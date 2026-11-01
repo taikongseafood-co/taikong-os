@@ -522,6 +522,11 @@ function calcOrder(o) {
    ========================================================= */
 const OWNER_EMAIL = 'taikongseafood.co@gmail.com';
 const COLS = ['customers', 'products', 'orders', 'costs', 'yield_calculations', 'tracking', 'tracking_messages', 'message_templates', 'trash_orders', 'trash_customers', 'trash_products', 'stock_lots', 'stock_movements', 'stock_reservations', 'stock_allocations'];
+/* เวอร์ชันโค้ด: เครื่องที่เปิดเวอร์ชันเก่ากว่าข้อมูลบน server จะหยุดบันทึกและรีเฟรชตัวเอง (กันหลายเครื่องคนละเวอร์ชันแย่งกันตัด/คืนสต็อก) */
+const APP_BUILD = 20261101; let REMOTE_BUILD = 0, STALE = false, SYNC_LOG = {}, SYNC_FROZEN = new Set();
+function banner(html) { let b = document.getElementById('sysbanner'); if (!html) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'sysbanner'; b.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#b42318;color:#fff;padding:12px 16px;border-radius:12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:14px;line-height:1.5'; document.body.appendChild(b); }
+  b.innerHTML = html; }
 let DB = null, LASTFLAT = {}, READY = false, USER = null, ONLINE = true, PENDING_REMOTE = false, ROLE = null, ADMINS = {}, ADMINS_ERR = '', DENY_WHY = '';
 const emailKey = e => String(e || '').trim().toLowerCase().replace(/\./g, ',');
 const isOwner = () => ROLE === 'owner';
@@ -561,7 +566,8 @@ function fromRemote(val) {
   d.stock_reservations.forEach(r => { if (r.piece_ids) r.piece_ids = Object.values(r.piece_ids); });
   d.orders.concat(d.trash_orders).forEach(o => (o.items || []).forEach(i => { if (i.piece_ids) i.piece_ids = Object.values(i.piece_ids); }));
   d.stock_movements.forEach(m => { m.grams = m.grams || 0; m.pcs = m.pcs || 0; m.lot_id = m.lot_id || null; m.order_id = m.order_id || null; m.reason = m.reason || ''; });
-  if (migrateModel(d)) fixed = true;                                            // โมเดลวิธีขาย (ย้ายข้อมูลรุ่นเก่าอัตโนมัติ)
+  if (migrateModel(d)) fixed = true;
+  if (compactChurn(d)) fixed = true;                                            // โมเดลวิธีขาย (ย้ายข้อมูลรุ่นเก่าอัตโนมัติ)
   // ออเดอร์ที่มีอยู่ก่อนเปิดระบบสต็อก: ตั้งจุดเริ่มต้น (ไม่ตัดสต็อกย้อนหลัง)
   d.orders.forEach(o => { if (!('stock_sig' in o)) { o.stock_sig = orderStockSig(o, false); fixed = true; } });
   d.trash_orders.forEach(o => { if (!('stock_sig' in o)) { o.stock_sig = orderStockSig(o, true); fixed = true; } });
@@ -582,7 +588,7 @@ function toFlat() {
   const f = {}; const put = (k, v) => f[k] = JSON.stringify(v);
   Object.keys(DB.settings).forEach(k => put('private/settings/' + k, DB.settings[k]));
   COLS.forEach(c => DB[c].forEach(r => put(`private/${c}/${r.id}`, r)));
-  put('private/meta', {initialized:true});
+  put('private/meta', {initialized:true, build:Math.max(APP_BUILD, REMOTE_BUILD)});
   DB.orders.forEach(o => put('public/orders/' + o.public_token, pubOrder(o)));
   put('public/store', pubStore());
   Object.entries(buildCatalog()).forEach(([k, v]) => put(k, v));             // Digital Menu: allowlist เท่านั้น
@@ -593,6 +599,7 @@ function toFlat() {
 let RETRY_DEL = new Set(), PENDING_EXTRA = {};
 function save(extra) {
   if (!READY) return Promise.resolve();
+  if (STALE) { banner('หลังบ้านเครื่องนี้เป็นเวอร์ชันเก่า · ยังไม่ได้บันทึก · <button onclick="location.replace(location.pathname+\'?v=\'+Date.now()+location.hash)" style="margin-left:8px;padding:4px 10px;border-radius:8px;border:0;font-weight:700">รีเฟรชเดี๋ยวนี้</button>'); return Promise.resolve(); }
   stockSyncAll();                                                              // ออเดอร์เปลี่ยน → จอง/ตัด/คืนสต็อกอัตโนมัติ
   const f = toFlat(), up = {};
   Object.keys(f).forEach(k => { if (f[k] !== LASTFLAT[k]) up[k] = JSON.parse(f[k]); });
@@ -610,10 +617,16 @@ function save(extra) {
 }
 function onRemote(val) {
   if (!USER) return;                                                            // ออกจากระบบแล้ว ไม่รับข้อมูลที่ค้างมา
+  REMOTE_BUILD = +(((val || {}).private || {}).meta || {}).build || 0;
+  if (REMOTE_BUILD > APP_BUILD && !STALE) { STALE = true;   // มีเวอร์ชันใหม่กว่า: หยุดเขียน แล้วโหลดไฟล์ใหม่ (กัน cache ด้วย ?v=)
+    banner('มีหลังบ้านเวอร์ชันใหม่ · กำลังรีเฟรช…');
+    let tried = false; try { tried = sessionStorage.getItem('tk-reload') === String(REMOTE_BUILD); sessionStorage.setItem('tk-reload', String(REMOTE_BUILD)); } catch (e) {}
+    if (!tried) setTimeout(() => location.replace(location.pathname + '?v=' + Date.now() + location.hash), 300);
+    else banner('หลังบ้านเครื่องนี้เป็นเวอร์ชันเก่า (ไฟล์ใหม่ยังไม่มาถึงเครื่องนี้) · ดูได้แต่จะไม่บันทึก · <button onclick="location.replace(location.pathname+\'?v=\'+Date.now()+location.hash)" style="margin-left:8px;padding:4px 10px;border-radius:8px;border:0;font-weight:700">รีเฟรช</button>'); }
   const {d, fixed} = fromRemote(val); const first = !READY;
   const prevFlat = LASTFLAT; DB = d; READY = true; LASTFLAT = toFlat();
   if (!val || !val.private || !val.private.meta) { LASTFLAT = {}; save(); }      // ครั้งแรก: สร้างค่าเริ่มต้น (ข้อมูลว่าง)
-  else if (fixed) save();
+  else if (fixed || (!STALE && REMOTE_BUILD < APP_BUILD)) { if (REMOTE_BUILD < APP_BUILD) delete LASTFLAT['private/meta']; save(); }   // ประกาศเวอร์ชันโค้ดนี้บน server
   scheduleHeal();                                                               // G2: ตรวจ public/catalog ให้ตรงกับข้อมูลล่าสุด
   if (first) return render();
   if (JSON.stringify(LASTFLAT) === JSON.stringify(prevFlat)) return;           // เป็นข้อมูลที่เราเพิ่งเขียนเอง
@@ -2183,9 +2196,30 @@ function syncOrderStock(o, deleted) {
   });
   if (warn.length) setTimeout(() => toast(warn.join(' · ')), 50);
 }
+/* กันซิงก์วน: ออเดอร์เดียวกันถูกซิงก์ใหม่เกิน 4 ครั้งใน 1 นาที = มีเครื่องอื่น (เวอร์ชันเก่า) แย่งกันตัด/คืนสต็อก → หยุดซิงก์ออเดอร์นั้นในเครื่องนี้ */
+function syncGuard(o) {
+  if (SYNC_FROZEN.has(o.id)) return false;
+  const now = Date.now(), log = (SYNC_LOG[o.id] = (SYNC_LOG[o.id] || []).filter(t => now - t < 60000)); log.push(now);
+  if (log.length > 4) { SYNC_FROZEN.add(o.id); console.warn('stock sync loop', o.order_number);
+    banner(`หยุดซิงก์สต็อกของออเดอร์ ${esc(o.order_number || '')} ชั่วคราว เพราะมีการตัด/คืนสต็อกวนซ้ำ · มักเกิดจากมีเครื่องอื่นเปิดหลังบ้านเวอร์ชันเก่าค้างไว้ · ปิดหรือรีเฟรชทุกเครื่อง แล้วรีเฟรชหน้านี้`); return false; }
+  return true;
+}
 function stockSyncAll() {
-  DB.orders.forEach(o => { const s = orderStockSig(o, false); if (o.stock_sig !== s) { syncOrderStock(o, false); o.stock_sig = s; } });
-  DB.trash_orders.forEach(o => { const s = orderStockSig(o, true); if (o.stock_sig !== s) { syncOrderStock(o, true); o.stock_sig = s; } });
+  DB.orders.forEach(o => { const s = orderStockSig(o, false); if (o.stock_sig !== s && syncGuard(o)) { syncOrderStock(o, false); o.stock_sig = s; } });
+  DB.trash_orders.forEach(o => { const s = orderStockSig(o, true); if (o.stock_sig !== s && syncGuard(o)) { syncOrderStock(o, true); o.stock_sig = s; } });
+}
+/* ซ่อมข้อมูล: รายการตัด/คืนที่วนซ้ำ (≥ 20 รายการ ของออเดอร์ + Lot เดียวกัน) → รวมเป็นรายการเดียวตามยอดสุทธิ (ยอดคงเหลือเท่าเดิม) */
+function compactChurn(d) {
+  const groups = {};
+  d.stock_movements.forEach(m => { if (!m.order_id || (m.type !== 'SALE' && m.type !== 'RETURN')) return; const k = [m.order_id, m.product_id, m.lot_id || '', m.bucket || '', m.piece_id || ''].join('|'); (groups[k] = groups[k] || []).push(m); });
+  const drop = new Set(), add = [];
+  Object.values(groups).forEach(ms => { if (ms.length < 20) return;
+    ms.sort((a, b) => a.at.localeCompare(b.at)); const g = ms.reduce((s, m) => s + (+m.grams || 0), 0), pc = ms.reduce((s, m) => s + (+m.pcs || 0), 0), pk = ms.reduce((s, m) => s + (+m.packs || 0), 0), l = ms[ms.length - 1];
+    ms.forEach(m => drop.add(m.id));
+    if (g || pc || pk) { const m = {id:'S' + l.id.slice(1) + 'c', at:l.at, product_id:l.product_id, lot_id:l.lot_id || null, type:g < 0 || pc < 0 || pk < 0 ? 'SALE' : 'RETURN', grams:g, pcs:pc, reason:`รวมรายการตัด/คืนที่วนซ้ำ ${ms.length} รายการ`, order_id:l.order_id, by:l.by || ''};
+      if (pk) m.packs = pk; if (l.bucket) m.bucket = l.bucket; if (l.piece_id) m.piece_id = l.piece_id; add.push(m); } });
+  if (!drop.size) return false;
+  d.stock_movements = d.stock_movements.filter(m => !drop.has(m.id)).concat(add); return true;
 }
 
 /* ----- Receive ----- */
