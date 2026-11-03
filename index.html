@@ -523,10 +523,10 @@ function calcOrder(o) {
 const OWNER_EMAIL = 'taikongseafood.co@gmail.com';
 const COLS = ['customers', 'products', 'orders', 'costs', 'yield_calculations', 'tracking', 'tracking_messages', 'message_templates', 'trash_orders', 'trash_customers', 'trash_products', 'stock_lots', 'stock_movements', 'stock_reservations', 'stock_allocations'];
 /* เวอร์ชันโค้ด: เครื่องที่เปิดเวอร์ชันเก่ากว่าข้อมูลบน server จะหยุดบันทึกและรีเฟรชตัวเอง (กันหลายเครื่องคนละเวอร์ชันแย่งกันตัด/คืนสต็อก) */
-const APP_BUILD = 20261101; let REMOTE_BUILD = 0, STALE = false, SYNC_LOG = {}, SYNC_FROZEN = new Set();
+const APP_BUILD = 20261103; let REMOTE_BUILD = 0, LAST_SYNC = 0, STALE = false, SYNC_LOG = {}, SYNC_FROZEN = new Set();
 function banner(html) { let b = document.getElementById('sysbanner'); if (!html) { if (b) b.remove(); return; }
   if (!b) { b = document.createElement('div'); b.id = 'sysbanner'; b.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#b42318;color:#fff;padding:12px 16px;border-radius:12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:14px;line-height:1.5'; document.body.appendChild(b); }
-  b.innerHTML = html; }
+  b.innerHTML = html + ' <button onclick="banner()" aria-label="ปิด" style="float:right;background:none;border:0;color:#fff;font-size:18px;line-height:1;cursor:pointer">✕</button>'; }
 let DB = null, LASTFLAT = {}, READY = false, USER = null, ONLINE = true, PENDING_REMOTE = false, ROLE = null, ADMINS = {}, ADMINS_ERR = '', DENY_WHY = '';
 const emailKey = e => String(e || '').trim().toLowerCase().replace(/\./g, ',');
 const isOwner = () => ROLE === 'owner';
@@ -617,7 +617,7 @@ function save(extra) {
 }
 function onRemote(val) {
   if (!USER) return;                                                            // ออกจากระบบแล้ว ไม่รับข้อมูลที่ค้างมา
-  REMOTE_BUILD = +(((val || {}).private || {}).meta || {}).build || 0;
+  REMOTE_BUILD = +(((val || {}).private || {}).meta || {}).build || 0; LAST_SYNC = Date.now();
   if (REMOTE_BUILD > APP_BUILD && !STALE) { STALE = true;   // มีเวอร์ชันใหม่กว่า: หยุดเขียน แล้วโหลดไฟล์ใหม่ (กัน cache ด้วย ?v=)
     banner('มีหลังบ้านเวอร์ชันใหม่ · กำลังรีเฟรช…');
     let tried = false; try { tried = sessionStorage.getItem('tk-reload') === String(REMOTE_BUILD); sessionStorage.setItem('tk-reload', String(REMOTE_BUILD)); } catch (e) {}
@@ -728,7 +728,7 @@ function shipText(list) {
 
 
 /* ---------- UI helpers ---------- */
-function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 1900); }
+function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), Math.max(1900, Math.min(8000, String(t).length * 70))); }
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); }
   catch (e) { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (_) {} ta.remove(); }
@@ -763,7 +763,8 @@ function confirmModal(text, yesLabel, onYes, danger) {
   window.__onYes = onYes;
   modal('ยืนยัน', `<p style="margin:0">${text}</p>`, `<button class="btn ${danger ? 'danger' : 'pri'}" onclick="const f=window.__onYes;closeModal();f()">${yesLabel}</button>`);
 }
-function closeModal() { MODAL_DIRTY = false; $('#ov')?.remove(); $('#sheet')?.remove(); $('#sheetov')?.remove(); }
+function closeModal() { MODAL_DIRTY = false; $('#ov')?.remove(); $('#sheet')?.remove(); $('#sheetov')?.remove(); flushRemote(); }
+function flushRemote() { if (!PENDING_REMOTE) return; setTimeout(() => { if ($('#ov') || /^#\/order\/(new|.+\/edit)/.test(location.hash) || location.hash.startsWith('#/settings')) return; PENDING_REMOTE = false; render(); }, 0); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#sheet')) closeModal(); else tryCloseModal(); } });
 function exportCSV(name, rows) {
   const csv = rows.map(r => r.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
@@ -795,7 +796,7 @@ function shell(active, title, sub, actions, body) {
   <aside class="side">
     <a class="brand" href="#/dashboard" aria-label="กลับหน้าแรก">${logoMark()}<div><b>${esc(DB.settings.store.name_en || 'TAIKONG SEAFOOD')}</b><small>${esc(DB.settings.store.name)} · หลังบ้าน</small></div></a>
     <nav class="nav">${NAV.map(([k, ic, l]) => `<a href="#/${k}" title="${l}" class="${active === k ? 'on' : ''}"><span class="ic">${ic}</span>${l}${k === 'orders' && waiting ? `<span class="badge">${waiting}</span>` : ''}</a>`).join('')}</nav>
-    <div class="side-foot"><div class="row sf-hide" style="gap:6px;flex-wrap:nowrap"><span class="dot-s" style="background:${ONLINE ? '#12925B' : '#E07A12'}"></span><span>${ONLINE ? 'ออนไลน์ · บันทึกอัตโนมัติ' : 'ออฟไลน์ · จะบันทึกเมื่อกลับมาออนไลน์'}</span></div>
+    <div class="side-foot"><div class="row sf-hide" style="gap:6px;flex-wrap:nowrap"><span class="dot-s" style="background:${ONLINE ? '#12925B' : '#E07A12'}"></span><span>${ONLINE ? 'ออนไลน์ · บันทึกอัตโนมัติ' : 'ออฟไลน์ · จะบันทึกเมื่อกลับมาออนไลน์'}</span></div><div class="sf-hide small" style="opacity:.6;margin-top:2px">เวอร์ชัน ${String(APP_BUILD).replace(/^(\d{4})(\d\d)(\d\d)$/, '$3/$2/$1')}${LAST_SYNC ? ' · อัปเดตล่าสุด ' + new Date(LAST_SYNC).toLocaleTimeString('th-TH', {hour:'2-digit', minute:'2-digit'}) : ''}</div>
       <div class="sf-hide" style="margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(USER?.email || '')}">${isOwner() ? '👑 เจ้าของร้าน' : '👤 ผู้ช่วย'} · ${esc(USER?.email || '')}</div><button class="btn sm sf-out" title="ออกจากระบบ" style="margin-top:8px;width:100%;background:transparent;color:#C4D4E8;border-color:rgba(255,255,255,.15)" onclick="logout()"><span class="sf-ic">🔒</span><span class="sf-hide">ออกจากระบบ</span></button></div>
   </aside>
   <main class="main">
@@ -2196,17 +2197,21 @@ function syncOrderStock(o, deleted) {
   });
   if (warn.length) setTimeout(() => toast(warn.join(' · ')), 50);
 }
-/* กันซิงก์วน: ออเดอร์เดียวกันถูกซิงก์ใหม่เกิน 4 ครั้งใน 1 นาที = มีเครื่องอื่น (เวอร์ชันเก่า) แย่งกันตัด/คืนสต็อก → หยุดซิงก์ออเดอร์นั้นในเครื่องนี้ */
-function syncGuard(o) {
+/* กันซิงก์วน: เครื่องนี้ถูกสั่งให้ซิงก์ออเดอร์เดิมกลับไปที่ "สถานะเดิม" ซ้ำ 3 ครั้งใน 1 นาที = มีเครื่องอื่น (เวอร์ชันเก่า) แย่งกันตัด/คืนสต็อก
+   (การแก้ออเดอร์ / เปลี่ยนสถานะเร็ว ๆ ตามปกติ ไม่นับ เพราะได้ลายเซ็นใหม่ทุกครั้ง) */
+const MY_SIG = {};   // ลายเซ็นล่าสุดที่เครื่องนี้ซิงก์ไว้ของแต่ละออเดอร์
+function syncGuard(o, s) {
   if (SYNC_FROZEN.has(o.id)) return false;
-  const now = Date.now(), log = (SYNC_LOG[o.id] = (SYNC_LOG[o.id] || []).filter(t => now - t < 60000)); log.push(now);
-  if (log.length > 4) { SYNC_FROZEN.add(o.id); console.warn('stock sync loop', o.order_number);
+  const now = Date.now(), log = (SYNC_LOG[o.id] = (SYNC_LOG[o.id] || []).filter(t => now - t < 60000));
+  const revert = MY_SIG[o.id] === s && o.stock_sig !== s;   // เครื่องอื่นเปลี่ยนผลซิงก์ของเรา แล้วเราต้องเปลี่ยนกลับ
+  MY_SIG[o.id] = s; if (revert) log.push(now);
+  if (log.length >= 3) { SYNC_FROZEN.add(o.id); console.warn('stock sync loop', o.order_number);
     banner(`หยุดซิงก์สต็อกของออเดอร์ ${esc(o.order_number || '')} ชั่วคราว เพราะมีการตัด/คืนสต็อกวนซ้ำ · มักเกิดจากมีเครื่องอื่นเปิดหลังบ้านเวอร์ชันเก่าค้างไว้ · ปิดหรือรีเฟรชทุกเครื่อง แล้วรีเฟรชหน้านี้`); return false; }
   return true;
 }
 function stockSyncAll() {
-  DB.orders.forEach(o => { const s = orderStockSig(o, false); if (o.stock_sig !== s && syncGuard(o)) { syncOrderStock(o, false); o.stock_sig = s; } });
-  DB.trash_orders.forEach(o => { const s = orderStockSig(o, true); if (o.stock_sig !== s && syncGuard(o)) { syncOrderStock(o, true); o.stock_sig = s; } });
+  DB.orders.forEach(o => { const s = orderStockSig(o, false); if (o.stock_sig !== s && syncGuard(o, s)) { syncOrderStock(o, false); o.stock_sig = s; } });
+  DB.trash_orders.forEach(o => { const s = orderStockSig(o, true); if (o.stock_sig !== s && syncGuard(o, s)) { syncOrderStock(o, true); o.stock_sig = s; } });
 }
 /* ซ่อมข้อมูล: รายการตัด/คืนที่วนซ้ำ (≥ 20 รายการ ของออเดอร์ + Lot เดียวกัน) → รวมเป็นรายการเดียวตามยอดสุทธิ (ยอดคงเหลือเท่าเดิม) */
 function compactChurn(d) {
