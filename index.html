@@ -280,8 +280,8 @@ table.t{width:100%;border-collapse:collapse;font-size:14px}
 .slabel{width:100%;height:100%;padding:5mm;display:flex;flex-direction:column;gap:2.5mm;font-family:var(--font);color:#000;overflow:hidden}
 .pg.a4 .slabel{padding:6mm 7mm}
 .l-k{font-size:7.5pt;color:#555}
-.l-from{display:grid;grid-template-columns:auto 1fr;gap:3mm;align-items:center;font-size:8.5pt;line-height:1.35;border-bottom:.4mm solid #000;padding-bottom:2.5mm}
-.l-from img{width:11mm;height:11mm;object-fit:cover;border-radius:2mm;display:block}
+.l-from{display:grid;grid-template-columns:auto 1fr;gap:3.5mm;align-items:center;font-size:11pt;line-height:1.35;border-bottom:.4mm solid #000;padding-bottom:3mm}.l-from b{font-size:13pt}.l-from .l-k{font-size:9.5pt}
+.l-from img{width:16mm;height:16mm;object-fit:cover;border-radius:2mm;display:block}
 .l-to{flex:1;display:flex;flex-direction:column;gap:1.2mm;min-height:0}
 .l-name{font-size:19pt;font-weight:700;line-height:1.3}
 .l-phone{font-size:15pt;font-weight:700}
@@ -2118,11 +2118,11 @@ async function buildLabel(o, bi, bn) {
     if (out.length > n) { const k = out.slice(0, n); let l = k[n - 1]; while (l && MW(l + '…', f) > max) l = l.slice(0, -1); k[n - 1] = l + '…'; return k; } return out; };
   const logo = s.store.logo ? await loadImg(s.store.logo).catch(() => null) : null;
   let y = P;
-  if (logo) { x.save(); rr(0, x, P, y, 96, 96, 16); x.clip(); x.drawImage(logo, P, y, 96, 96); x.restore(); }
-  const fx = logo ? P + 116 : P;
-  T('ผู้ส่ง', fx, y + 22, `400 20px ${F1}`, '#555'); T(`${s.store.name_en || ''} ${s.store.name || ''}`.trim(), fx, y + 56, `700 28px ${F1}`);
-  T(`${s.store.phone || ''}${s.store.line ? ' · LINE ' + s.store.line : ''}`, fx, y + 90, `400 22px ${F1}`, '#222');
-  y += 120; x.fillStyle = '#000'; x.fillRect(P, y, W - P * 2, 4); y += 44;
+  if (logo) { x.save(); rr(0, x, P, y, 128, 128, 20); x.clip(); x.drawImage(logo, P, y, 128, 128); x.restore(); }
+  const fx = logo ? P + 150 : P, fw = W - P - fx, sn = `${s.store.name_en || ''} ${s.store.name || ''}`.trim(); let nf = 36; while (nf > 22 && MW(sn, `700 ${nf}px ${F1}`) > fw) nf--;
+  T('ผู้ส่ง', fx, y + 26, `400 24px ${F1}`, '#555'); T(sn, fx, y + 72, `700 ${nf}px ${F1}`);
+  T(`${s.store.phone || ''}${s.store.line ? ' · LINE ' + s.store.line : ''}`, fx, y + 116, `400 28px ${F1}`, '#222');
+  y += 152; x.fillStyle = '#000'; x.fillRect(P, y, W - P * 2, 4); y += 44;
   T('ผู้รับ', P, y, `400 22px ${F1}`, '#555'); y += 62;
   wrap(c.name, W - P * 2, `700 52px ${F1}`, 2).forEach(l => { T(l, P, y, `700 52px ${F1}`); y += 62; });
   T('โทร ' + (c.phone || '-'), P, y + 6, `700 42px ${F1}`); y += 66;
