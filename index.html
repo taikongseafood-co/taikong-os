@@ -524,6 +524,24 @@ const OWNER_EMAIL = 'taikongseafood.co@gmail.com';
 const COLS = ['customers', 'products', 'orders', 'costs', 'yield_calculations', 'tracking', 'tracking_messages', 'message_templates', 'trash_orders', 'trash_customers', 'trash_products', 'stock_lots', 'stock_movements', 'stock_reservations', 'stock_allocations'];
 /* เวอร์ชันโค้ด: เครื่องที่เปิดเวอร์ชันเก่ากว่าข้อมูลบน server จะหยุดบันทึกและรีเฟรชตัวเอง (กันหลายเครื่องคนละเวอร์ชันแย่งกันตัด/คืนสต็อก) */
 const APP_BUILD = 20261103; let REMOTE_BUILD = 0, LAST_SYNC = 0, STALE = false, SYNC_LOG = {}, SYNC_FROZEN = new Set();
+/* เครื่องที่เปิดเวอร์ชันเก่า: บังหน้าจอทั้งหมด (ห้ามทำรายการ) · ตรวจไฟล์ใหม่ทุก 15 วินาที แล้วรีโหลดเองเมื่อมาถึง */
+let STALE_T = null;
+function staleLock() {
+  if (!document.getElementById('staleov')) { const d = document.createElement('div'); d.id = 'staleov';
+    d.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(10,20,40,.88);display:flex;align-items:center;justify-content:center;padding:20px';
+    d.innerHTML = `<div style="background:#fff;color:#111;border-radius:16px;max-width:440px;padding:22px;font-size:15px;line-height:1.6;box-shadow:0 20px 50px rgba(0,0,0,.35)">
+      <div style="font-size:18px;font-weight:700;margin-bottom:6px">⚠️ เครื่องนี้ยังเป็นหลังบ้านเวอร์ชันเก่า</div>
+      <div>มีอีกเครื่องใช้เวอร์ชันใหม่อยู่ เครื่องนี้จึงหยุดบันทึกชั่วคราวเพื่อกันสต็อกเพี้ยน · ระบบกำลังรอไฟล์ใหม่และจะรีเฟรชให้เอง (ปกติไม่เกิน 10 นาที)</div>
+      <div id="stalemsg" style="margin-top:8px;color:#666;font-size:13px">กำลังตรวจหาไฟล์ใหม่…</div>
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button onclick="location.replace(location.pathname+'?v='+Date.now()+location.hash)" style="flex:1;padding:10px 14px;border-radius:10px;border:0;background:#1a66e8;color:#fff;font-weight:700;font-size:15px">รีเฟรชตอนนี้</button>
+      <button onclick="backup()" style="flex:1;padding:10px 14px;border-radius:10px;border:1px solid #ccc;background:#fff;font-weight:600;font-size:14px">⬇ เก็บข้อมูลในเครื่องนี้ไว้ก่อน</button></div></div>`;
+    document.body.appendChild(d); }
+  if (STALE_T) return;
+  const check = async () => { try { const t = await (await fetch(location.pathname + '?v=' + Date.now(), {cache:'no-store'})).text(); const m = t.match(/APP_BUILD = (\d+)/);
+      if (m && +m[1] >= REMOTE_BUILD) { const e = document.getElementById('stalemsg'); if (e) e.textContent = 'ไฟล์ใหม่มาแล้ว · กำลังรีเฟรช…'; location.replace(location.pathname + '?v=' + Date.now() + location.hash); }
+      else { const e = document.getElementById('stalemsg'); if (e) e.textContent = 'ไฟล์ใหม่ยังไม่มาถึงเครื่องนี้ · ตรวจใหม่อีกครั้งใน 15 วินาที'; } } catch (e) {} };
+  check(); STALE_T = setInterval(check, 15000);
+}
 function banner(html) { let b = document.getElementById('sysbanner'); if (!html) { if (b) b.remove(); return; }
   if (!b) { b = document.createElement('div'); b.id = 'sysbanner'; b.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#b42318;color:#fff;padding:12px 16px;border-radius:12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:14px;line-height:1.5'; document.body.appendChild(b); }
   b.innerHTML = html + ' <button onclick="banner()" aria-label="ปิด" style="float:right;background:none;border:0;color:#fff;font-size:18px;line-height:1;cursor:pointer">✕</button>'; }
@@ -599,7 +617,7 @@ function toFlat() {
 let RETRY_DEL = new Set(), PENDING_EXTRA = {};
 function save(extra) {
   if (!READY) return Promise.resolve();
-  if (STALE) { banner('หลังบ้านเครื่องนี้เป็นเวอร์ชันเก่า · ยังไม่ได้บันทึก · <button onclick="location.replace(location.pathname+\'?v=\'+Date.now()+location.hash)" style="margin-left:8px;padding:4px 10px;border-radius:8px;border:0;font-weight:700">รีเฟรชเดี๋ยวนี้</button>'); return Promise.resolve(); }
+  if (STALE) { staleLock(); toast('ยังไม่ได้บันทึก · เครื่องนี้ต้องรีเฟรชเป็นเวอร์ชันใหม่ก่อน'); return Promise.resolve(); }
   stockSyncAll();                                                              // ออเดอร์เปลี่ยน → จอง/ตัด/คืนสต็อกอัตโนมัติ
   const f = toFlat(), up = {};
   Object.keys(f).forEach(k => { if (f[k] !== LASTFLAT[k]) up[k] = JSON.parse(f[k]); });
@@ -618,11 +636,7 @@ function save(extra) {
 function onRemote(val) {
   if (!USER) return;                                                            // ออกจากระบบแล้ว ไม่รับข้อมูลที่ค้างมา
   REMOTE_BUILD = +(((val || {}).private || {}).meta || {}).build || 0; LAST_SYNC = Date.now();
-  if (REMOTE_BUILD > APP_BUILD && !STALE) { STALE = true;   // มีเวอร์ชันใหม่กว่า: หยุดเขียน แล้วโหลดไฟล์ใหม่ (กัน cache ด้วย ?v=)
-    banner('มีหลังบ้านเวอร์ชันใหม่ · กำลังรีเฟรช…');
-    let tried = false; try { tried = sessionStorage.getItem('tk-reload') === String(REMOTE_BUILD); sessionStorage.setItem('tk-reload', String(REMOTE_BUILD)); } catch (e) {}
-    if (!tried) setTimeout(() => location.replace(location.pathname + '?v=' + Date.now() + location.hash), 300);
-    else banner('หลังบ้านเครื่องนี้เป็นเวอร์ชันเก่า (ไฟล์ใหม่ยังไม่มาถึงเครื่องนี้) · ดูได้แต่จะไม่บันทึก · <button onclick="location.replace(location.pathname+\'?v=\'+Date.now()+location.hash)" style="margin-left:8px;padding:4px 10px;border-radius:8px;border:0;font-weight:700">รีเฟรช</button>'); }
+  if (REMOTE_BUILD > APP_BUILD && !STALE) { STALE = true; staleLock(); }   // มีเวอร์ชันใหม่กว่า: ล็อกหน้าจอทันที (ไม่ให้ทำรายการที่บันทึกไม่ได้) แล้วรอไฟล์ใหม่
   const {d, fixed} = fromRemote(val); const first = !READY;
   const prevFlat = LASTFLAT; DB = d; READY = true; LASTFLAT = toFlat();
   if (!val || !val.private || !val.private.meta) { LASTFLAT = {}; save(); }      // ครั้งแรก: สร้างค่าเริ่มต้น (ข้อมูลว่าง)
@@ -631,7 +645,11 @@ function onRemote(val) {
   if (first) return render();
   if (JSON.stringify(LASTFLAT) === JSON.stringify(prevFlat)) return;           // เป็นข้อมูลที่เราเพิ่งเขียนเอง
   const busy = $('#ov') || /^#\/order\/(new|.+\/edit)/.test(location.hash) || location.hash.startsWith('#/settings');
-  if (busy) { PENDING_REMOTE = true; toast('มีข้อมูลอัปเดตจากอุปกรณ์อื่น'); } else render();
+  if (busy) { PENDING_REMOTE = true;
+    if (F && !$('#ov') && /^#\/order\/(new|.+\/edit)/.test(location.hash)) {   // หน้าสร้าง/แก้ออเดอร์: อัปเดตข้อมูลลูกค้า + สต็อกที่ขายได้ทันที (ไม่ล้างที่กรอกไว้)
+      try { refreshForm(false); F.items.forEach((_, i) => refreshLine(i, true)); } catch (e) {}
+      toast('มีข้อมูลใหม่จากอุปกรณ์อื่น · อัปเดตยอดสต็อกในฟอร์มแล้ว'); }
+    else toast('มีข้อมูลอัปเดตจากอุปกรณ์อื่น'); } else render();
 }
 /* เลขออเดอร์: จองเลขด้วย transaction ที่ /private/counters/{TKYYMMDD} — กันเลขซ้ำแม้เปิดหลายเครื่อง */
 async function allocOrderNumber() {
@@ -1125,6 +1143,7 @@ function refreshTotals() {
 let SAVING = false;
 async function saveOrder() {
   if (SAVING) return;
+  if (STALE) { staleLock(); return toast('ยังไม่ได้บันทึก · เครื่องนี้ต้องรีเฟรชเป็นเวอร์ชันใหม่ก่อน'); }
   if (!F.customer_id || F.customer_id === '__new') return toast('เลือกลูกค้าก่อนบันทึก');
   const lines = F.items.filter(l => { const lc = lineCalc(l); return lc && (lc.g > 0 || (lc.pick && (l.piece_ids || []).length) || (!lc.pick && lc.m.type === 'PIECE_ACTUAL_WEIGHT' && lc.pcs > 0)); });
   if (!lines.length) return toast('เพิ่มสินค้าอย่างน้อย 1 รายการ');
@@ -2082,9 +2101,55 @@ function vPrint(q) {
     <div class="seg">${[['a4', 'A4 (4 ใบ/หน้า)'], ['thermal', '100×150 mm']].map(([k, l]) => `<button class="${size === k ? 'on' : ''}" onclick="LSIZE='${k}';render()">${l}</button>`).join('')}</div>
     ${needPrep ? `<button class="btn sm" onclick="markPrep('${nums.join(',')}')">เปลี่ยน ${needPrep} ออเดอร์เป็น "กำลังเตรียม"</button>` : ''}
     <button class="btn sm" onclick="copyText(shipText(${JSON.stringify(nums)}.map(O).filter(Boolean)))">📋 คัดลอกข้อมูลจัดส่ง</button>
+    <button class="btn sm" onclick='saveLabels(${JSON.stringify(nums)})'>🖼 บันทึกเป็นรูป</button>
     <button class="btn pri" onclick="doPrint()">🖨 พิมพ์</button></div>
   ${labels.length ? `<div class="pages ${size}">${pages.join('')}</div>` : '<div class="card empty" style="margin:20px">ไม่ได้เลือกออเดอร์</div>'}`;
 }
+/* ใบปะหน้าเป็นรูป (PNG ขนาด 100×150 mm สัดส่วน 2:3) · 1 กล่อง = 1 รูป */
+async function buildLabel(o, bi, bn) {
+  const s = DB.settings, c = C(o.customer_id), F1 = "'IBM Plex Sans','IBM Plex Sans Thai',sans-serif";
+  try { await Promise.all(['400', '600', '700'].map(w => document.fonts.load(`${w} 20px 'IBM Plex Sans Thai'`))); } catch (e) {}
+  const W = 800, H = 1200, P = 44, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.textBaseline = 'alphabetic';
+  const MW = (t, f) => { x.font = f; return x.measureText(t).width; };
+  const T = (t, X, Y, f, col = '#000', al = 'left') => { x.font = f; x.fillStyle = col; x.textAlign = al; x.fillText(t, X, Y); x.textAlign = 'left'; };
+  const seg = t => { try { return [...new Intl.Segmenter('th', {granularity:'word'}).segment(t)].map(z => z.segment); } catch (e) { return [...t]; } };
+  const wrap = (t, max, f, n) => { const out = []; let cur = ''; for (const w of seg(String(t || ''))) { if (!cur || MW(cur + w, f) <= max) { cur += w; continue; } out.push(cur.trimEnd()); cur = w.trimStart(); } if (cur) out.push(cur);
+    if (out.length > n) { const k = out.slice(0, n); let l = k[n - 1]; while (l && MW(l + '…', f) > max) l = l.slice(0, -1); k[n - 1] = l + '…'; return k; } return out; };
+  const logo = s.store.logo ? await loadImg(s.store.logo).catch(() => null) : null;
+  let y = P;
+  if (logo) { x.save(); rr(0, x, P, y, 96, 96, 16); x.clip(); x.drawImage(logo, P, y, 96, 96); x.restore(); }
+  const fx = logo ? P + 116 : P;
+  T('ผู้ส่ง', fx, y + 22, `400 20px ${F1}`, '#555'); T(`${s.store.name_en || ''} ${s.store.name || ''}`.trim(), fx, y + 56, `700 28px ${F1}`);
+  T(`${s.store.phone || ''}${s.store.line ? ' · LINE ' + s.store.line : ''}`, fx, y + 90, `400 22px ${F1}`, '#222');
+  y += 120; x.fillStyle = '#000'; x.fillRect(P, y, W - P * 2, 4); y += 44;
+  T('ผู้รับ', P, y, `400 22px ${F1}`, '#555'); y += 62;
+  wrap(c.name, W - P * 2, `700 52px ${F1}`, 2).forEach(l => { T(l, P, y, `700 52px ${F1}`); y += 62; });
+  T('โทร ' + (c.phone || '-'), P, y + 6, `700 42px ${F1}`); y += 66;
+  wrap(c.address || '', W - P * 2, `400 32px ${F1}`, 7).forEach(l => { T(l, P, y, `400 32px ${F1}`, '#111'); y += 44; });
+  if (o.notes) { y += 10; wrap('หมายเหตุ: ' + o.notes, W - P * 2, `600 28px ${F1}`, 3).forEach(l => { T(l, P, y, `600 28px ${F1}`); y += 38; }); }
+  // ส่วนล่าง (ยึดจากขอบล่าง)
+  const warn = s.shipping.label_note, by = H - P - (warn ? 84 : 0);
+  const items = wrap(o.items.map(it => `${it.product_name} × ${n2(it.quantity)} ${it.unit}`).join(' · '), W - P * 2, `400 22px ${F1}`, 3);
+  let b = by - items.length * 30 - 10;
+  x.fillStyle = '#000'; x.fillRect(P, b - 120, W - P * 2, 4);
+  T('ออเดอร์', P, b - 72, `400 20px ${F1}`, '#555'); T(o.order_number, P, b - 30, `700 36px ${F1}`);
+  T('กล่อง', W - P, b - 84, `400 20px ${F1}`, '#555', 'right'); T(`${bi}/${bn}`, W - P, b - 30, `700 52px ${F1}`, '#000', 'right');
+  items.forEach((l, k) => T(l, P, b + 16 + k * 30, `400 22px ${F1}`, '#333'));
+  if (warn) { x.fillStyle = '#000'; rr(0, x, P, H - P - 70, W - P * 2, 70, 10); x.fill(); const wt = `⬆ ${warn} ⬆`; let fs = 28; while (fs > 14 && MW(wt, `700 ${fs}px ${F1}`) > W - P * 2 - 32) fs--; T(wt, W / 2, H - P - 35 + fs / 2.6, `700 ${fs}px ${F1}`, '#fff', 'center'); }
+  return cv;
+}
+async function saveLabels(nums) {
+  const list = nums.map(O).filter(Boolean), jobs = []; list.forEach(o => { const n = boxesOf(o); for (let i = 1; i <= n; i++) jobs.push([o, i, n]); });
+  if (!jobs.length) return; toast('กำลังสร้างรูปใบปะหน้า…');
+  const files = []; for (const [o, i, n] of jobs) { const cv = await buildLabel(o, i, n); const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    files.push({file:new File([blob], `label-${o.order_number}${n > 1 ? '-' + i : ''}.png`, {type:'image/png'}), url:cv.toDataURL('image/png'), blob}); }
+  const mobile = matchMedia('(pointer:coarse)').matches;
+  if (mobile && navigator.canShare && navigator.canShare({files:files.map(f => f.file)})) { try { await navigator.share({files:files.map(f => f.file), title:'ใบปะหน้า'}); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  window.__labelBlobs = files.map(f => f.blob);
+  modal(`รูปใบปะหน้า ${files.length} ใบ`, `<p class="small muted" style="margin-top:0">${mobile ? 'กดค้างที่รูปเพื่อบันทึกลงเครื่อง' : 'คลิกขวาที่รูปเพื่อบันทึก หรือกดดาวน์โหลดด้านล่าง'}</p><div class="stack" style="gap:12px">${files.map((f, k) => `<div><img src="${f.url}" alt="${esc(f.file.name)}" style="width:100%;max-width:360px;display:block;margin:0 auto;border:1px solid var(--line);border-radius:8px"><div class="row" style="justify-content:center;margin-top:6px">${window.ClipboardItem ? `<button class="btn sm" onclick="copyLabel(${k})">คัดลอกรูป</button>` : ''}<a class="btn sm pri" href="${f.url}" download="${esc(f.file.name)}">ดาวน์โหลด</a></div></div>`).join('')}</div>`, '');
+}
+async function copyLabel(k) { try { await navigator.clipboard.write([new ClipboardItem({'image/png':window.__labelBlobs[k]})]); toast('คัดลอกรูปแล้ว วางในแชตได้เลย'); } catch (e) { toast('คัดลอกไม่ได้ในเบราว์เซอร์นี้ ใช้คลิกขวาที่รูปแทน'); } }
 function markPrep(ids) { ids.split(',').map(O).forEach(o => { if (o && o.status === 'paid') { o.status = 'preparing'; o.payment_status = 'paid'; } }); save(); toast('เปลี่ยนสถานะเป็น "กำลังเตรียม" แล้ว'); render(); }
 function doPrint() { try { window.print(); } catch (e) { toast('เบราว์เซอร์นี้บล็อกการพิมพ์ ลองเปิดจากลิงก์จริงหลังขึ้นระบบ'); } }
 
