@@ -794,7 +794,7 @@ function exportCSV(name, rows) {
 /* ---------- Navigation ---------- */
 const NAV = [
   ['dashboard','🏠','Dashboard'], ['orders','🧾','Orders'], ['yield','⚖️','Yield / Profit'], ['cost','💸','Monthly Cost'],
-  ['products','🦐','Products'], ['stock','📦','Stock'], ['customers','👥','Customers'], ['tracking','🚚','Tracking Inbox'], ['reports','📊','Reports'], ['settings','⚙️','Settings'],
+  ['products','🦐','Products'], ['stock','📦','Stock'], ['quick','💬','รับของด่วน'], ['customers','👥','Customers'], ['tracking','🚚','Tracking Inbox'], ['reports','📊','Reports'], ['settings','⚙️','Settings'],
 ];
 function route() {
   const h = location.hash.replace(/^#\/?/, '') || 'dashboard';
@@ -2452,7 +2452,7 @@ function vStock() {
     </tbody></table></div>` : `<div class="empty">ยังไม่มีสินค้าที่ติดตามสต็อก<br><button class="btn pri" style="margin-top:12px" onclick="receiveModal()">＋ รับสินค้าเข้าครั้งแรก</button></div>`}</div>
     ${off.length && on.length ? `<div class="card"><h3>ยังไม่ได้ติดตามสต็อก</h3><p class="small muted" style="margin-top:0">รับสินค้าเข้าครั้งแรกเพื่อเริ่มนับ · ก่อนหน้านั้นออเดอร์จะไม่ตัดสต็อกสินค้าเหล่านี้</p><div class="row">${off.map(p => `<button class="btn sm" onclick="receiveModal('${p.id}')">＋ ${esc(p.name)}</button>`).join('')}</div></div>` : ''}
   </div>`;
-  return shell('stock', 'Stock', 'สต็อกจริงชุดเดียว → จัดสรรช่องทาง → จอง → ขาย', `<a class="btn" href="#/stockcount">📋 นับสต็อกทั้งร้าน</a><button class="btn pri" onclick="receiveModal()">＋ รับสินค้าเข้า</button>`, body);
+  return shell('stock', 'Stock', 'สต็อกจริงชุดเดียว → จัดสรรช่องทาง → จอง → ขาย', `<a class="btn" href="#/quick">💬 รับของด่วน</a><a class="btn" href="#/stockcount">📋 นับสต็อกทั้งร้าน</a><button class="btn pri" onclick="receiveModal()">＋ รับสินค้าเข้า</button>`, body);
 }
 /* สรุปสต็อกตามไซซ์ (จาก Lot) · เรียงตามไซซ์ในวิธีขาย "ตามไซซ์" ก่อน · Lot ที่ไม่ระบุไซซ์อยู่ท้าย */
 function gradeSummary(p) {
@@ -3009,6 +3009,108 @@ function cntApply() {
     mv({type:'ADJUSTMENT', product_id:c.p.id, lot_id:c.x.l.id, grams:c.d.dg, pcs:c.x.pack ? 0 : c.d.dpc, packs:c.x.pack ? c.d.dpc : 0, reason:'นับสต็อกทั้งร้าน' + (c.x.pack ? ' · 📦 ' + (c.x.l.pack_name || '') : '')}); });
   pids.forEach(clampAlloc); CNT = {lots:{}, gone:{}}; cntSave(); save(); toast(`บันทึกผลนับแล้ว ${ch.length} รายการ`); go('#/stock');
 }
+/* =========================================================
+   💬 รับของด่วน: พิมพ์/พูดเป็นภาษาธรรมดา → แยกเป็นรายการ จับคู่สินค้า+ไซซ์ → ตรวจ → บันทึกรับเข้าทีเดียว
+   เช่น "หมึกหอม 10 กิโล ต้นทุนโลละ 250" · "จะละเม็ดดำ 3-4 ตัวโล 3 กิโล กิโลละ 150" · "หมึกกล้วย M 10 โล 180"
+   ========================================================= */
+const QK_KEY = 'tk-quick';
+let QK = (() => { try { return JSON.parse(localStorage.getItem(QK_KEY) || 'null'); } catch (e) { return null; } })() || {text:'', rows:[], date:'', supplier:'แพ', addCost:true, updCost:true};
+const qkSave = () => { try { localStorage.setItem(QK_KEY, JSON.stringify(QK)); } catch (e) {} };
+const qn = s => String(s || '').toLowerCase().replace(/[\s​]+/g, '').replace(/กิโลกรัม|กิโล/g, 'โล');
+const NUM = '(\\d+(?:[.,]\\d+)?)', num = s => +String(s).replace(',', '.');
+function qkGrades(p) { const g = new Set(gradesUsed(p.id)); methodsOf(p).forEach(m => sizesOf(m).forEach(s => s.grade && g.add(s.grade))); return [...g]; }
+function qkProduct(line) {
+  const L = qn(line); let best = null;
+  DB.products.filter(p => p.active !== false).forEach(p => { const n = qn(p.name), cands = [n, n.replace(/^ปลา/, ''), ...(String(p.aliases || '').split(/[,،]/).map(qn).filter(Boolean))];
+    cands.forEach(c => { if (c.length >= 2 && L.includes(c) && (!best || c.length > best.len)) best = {p, len:c.length, c}; }); });
+  return best;
+}
+function qkGrade(p, line) {
+  const low = line.toLowerCase(), rg = low.match(/(\d+)\s*[-–ถึง]+\s*(\d+)\s*(?:ตัว)/);
+  for (const g of qkGrades(p)) { const r = g.match(/(\d+)\s*[-–]\s*(\d+)/); if (rg && r && r[1] === rg[1] && r[2] === rg[2]) return {grade:g, hit:rg[0]}; }
+  for (const g of qkGrades(p)) { const lab = (g.includes(':') ? g.split(':')[0] : g).trim().toLowerCase(); if (!/^[a-z0-9+]{1,5}$/.test(lab)) continue;
+    const m = low.match(new RegExp('(^|[^a-z])(' + lab.replace(/[+]/g, '\\+') + ')(?=[^a-z]|$)')); if (m) return {grade:g, hit:m[2]}; }
+  if (rg) return {grade:`${rg[1]}-${rg[2]} ตัว/กิโล`, hit:rg[0], isNew:true};
+  return null;
+}
+function qkParseLine(line) {
+  const raw = line.trim(); if (!raw) return null;
+  const pm = qkProduct(raw), row = {id:uid('Q'), raw, pid:pm ? pm.p.id : '', grade:'', kg:'', pcs:'', packs:'', pack_id:'', perkg:'', perpack:'', total:'', warn:[]};
+  let s = ' ' + raw.toLowerCase().replace(/,(?=\d{3}\b)/g, '') + ' ';
+  if (pm) { const g = qkGrade(pm.p, s); if (g) { row.grade = g.grade; if (g.isNew) row.warn.push('ไซซ์ใหม่'); s = s.replace(g.hit, ' '); } }
+  let m;
+  if ((m = s.match(new RegExp('(?:รวม|ทั้งหมด|เป็นเงิน)\\s*' + NUM + '\\s*(?:บาท)?')))) { row.total = String(num(m[1])); s = s.replace(m[0], ' '); }
+  if ((m = s.match(new RegExp('แพ็?คละ\\s*' + NUM)))) { row.perpack = String(num(m[1])); s = s.replace(m[0], ' '); }
+  if ((m = s.match(new RegExp('(?:กิโลกรัมละ|กิโลละ|โลละ|kg\\s*ละ|ละ|@|ต้นทุน[^\\d]{0,10}?)\\s*' + NUM)))) { row.perkg = String(num(m[1])); s = s.replace(m[0], ' '); }
+  if ((m = s.match(new RegExp(NUM + '\\s*(?:แพ็?ค|pack)(?!\\s*ละ)')))) { row.packs = String(Math.round(num(m[1]))); s = s.replace(m[0], ' '); }
+  if ((m = s.match(new RegExp(NUM + '\\s*(?:กิโลกรัม|กิโล|โล|kg|กก\\.?|ก\\.ก\\.?)(?!\\s*ละ)')))) { row.kg = String(num(m[1])); s = s.replace(m[0], ' '); }
+  else if ((m = s.match(new RegExp(NUM + '\\s*ขีด(?!\\s*ละ)')))) { row.kg = String(num(m[1]) / 10); s = s.replace(m[0], ' '); }
+  else if ((m = s.match(new RegExp(NUM + '\\s*(?:กรัม|g)(?![a-z])')))) { row.kg = String(num(m[1]) / 1000); s = s.replace(m[0], ' '); }
+  if ((m = s.match(/(\d+)\s*ตัว(?!\s*\/?\s*(?:กิโล|โล))/))) { row.pcs = m[1]; s = s.replace(m[0], ' '); }
+  if (!row.perkg && !row.perpack && (m = s.match(new RegExp(NUM + '\\s*(?:บาท|฿)')) || s.match(new RegExp('(?:^|\\s)' + NUM + '\\s*$')))) { if (row.packs && !row.kg) row.perpack = String(num(m[1])); else row.perkg = String(num(m[1])); }
+  const p = P(row.pid);
+  if (p && row.packs && hasPackMethod(p)) { const ks = allPacks(p); row.pack_id = (ks.find(k => qn(raw).includes(qn(k.name))) || ks[0] || {}).id || ''; if (row.perkg && !row.perpack) { row.perpack = row.perkg; row.perkg = ''; } }
+  if (!pm) row.warn.push('ไม่รู้จักสินค้า');
+  return row;
+}
+const qkParse = text => String(text || '').split(/\n|·|;/).map(qkParseLine).filter(Boolean);
+function qkCalc(r) {
+  const p = P(r.pid), pk = r.pack_id && p ? packDef(p, r.pack_id) : null, n = Math.max(0, Math.round(+r.packs || 0));
+  const g = r.kg !== '' ? toG(r.kg) : pk ? n * (+pk.g || 0) : 0;
+  const total = r.total !== '' ? +r.total : pk ? n * (+r.perpack || 0) : g / 1000 * (+r.perkg || 0);
+  const ok = !!p && g > 0 && (!pk || n > 0);
+  return {p, pk, n, g, total:Math.round(total * 100) / 100, perkg:g ? total / (g / 1000) : 0, ok};
+}
+function vQuick() {
+  if (!QK.date) QK.date = today();
+  const rows = QK.rows, calc = rows.map(qkCalc), okN = calc.filter(c => c.ok).length, sum = calc.reduce((s, c) => s + (c.ok ? c.total : 0), 0);
+  const prodOpts = sel => `<option value="">— เลือกสินค้า —</option>` + DB.products.filter(p => p.active !== false).map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const body = `<div class="stack" style="max-width:860px">
+    <div class="card"><div class="hd"><h3>💬 วันนี้ได้อะไรมาบ้าง</h3></div>
+      <textarea id="qktext" class="in" style="min-height:130px;font-size:16px;line-height:1.6" placeholder="พิมพ์หรือกดไมค์บนคีย์บอร์ดแล้วพูดได้เลย · บรรทัดละ 1 รายการ เช่น&#10;หมึกหอม 10 กิโล ต้นทุนโลละ 250&#10;จะละเม็ดดำ 3-4 ตัวโล 3 กิโล กิโลละ 150&#10;หมึกกล้วย M 10 โล 180" oninput="QK.text=this.value;qkSave()">${esc(QK.text)}</textarea>
+      <div class="row" style="margin-top:10px"><button class="btn pri" onclick="qkRun()">แยกรายการ ↓</button><span class="small muted">ระบบจับชื่อสินค้า/ไซซ์จาก Products · ตรวจและแก้ได้ก่อนบันทึก</span></div></div>
+    ${rows.length ? `<div class="card"><div class="hd"><h3>ตรวจก่อนบันทึก</h3><span class="small muted">${okN}/${rows.length} รายการพร้อม</span></div>
+      <div class="fgrid" style="margin-bottom:10px"><label class="f">วันที่รับเข้า<input class="in" type="date" value="${QK.date}" onchange="QK.date=this.value;qkSave()"></label>
+        <label class="f">ซื้อจาก<input class="in" value="${esc(QK.supplier)}" oninput="QK.supplier=this.value;qkSave()"></label></div>
+      <div class="stack" style="gap:10px">${rows.map((r, i) => { const c = calc[i], p = c.p, piece = p && tracksPcs(p), grades = p ? qkGrades(p) : [];
+        return `<div class="srow" style="border-left:4px solid ${c.ok ? 'var(--green)' : 'var(--orange)'}">
+          <div class="small muted" style="margin-bottom:6px">“${esc(r.raw)}” ${r.warn.map(w => `<span class="tag or">${esc(w)}</span>`).join(' ')}</div>
+          <div class="fgrid"><label class="f">สินค้า<select class="in" onchange="qkSet(${i},'pid',this.value,true)">${prodOpts(r.pid)}</select></label>
+            ${c.pk || (p && r.packs) ? `<label class="f">แบบแพ็ค<select class="in" onchange="qkSet(${i},'pack_id',this.value,true)">${allPacks(p).map(k => `<option value="${k.id}" ${k.id === r.pack_id ? 'selected' : ''}>${esc(k.name)} · ${fmtW(k.g)}</option>`).join('')}</select></label>
+              <label class="f">จำนวน (แพ็ค)<input class="in num" type="number" inputmode="numeric" value="${r.packs}" oninput="qkSet(${i},'packs',this.value)"></label>
+              <label class="f">ต้นทุน ฿/แพ็ค<input class="in num" type="number" inputmode="decimal" value="${r.perpack}" oninput="qkSet(${i},'perpack',this.value)"></label>`
+            : `<label class="f">ไซซ์ / เกรด<input class="in" list="qkg${i}" value="${esc(r.grade)}" placeholder="ไม่ระบุก็ได้" oninput="qkSet(${i},'grade',this.value)"><datalist id="qkg${i}">${grades.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
+              <label class="f">น้ำหนัก (kg)<input class="in num" type="number" inputmode="decimal" step="0.001" value="${r.kg}" oninput="qkSet(${i},'kg',this.value)"></label>
+              ${piece || r.pcs ? `<label class="f">จำนวนตัว · ไม่บังคับ<input class="in num" type="number" inputmode="numeric" value="${r.pcs}" oninput="qkSet(${i},'pcs',this.value)"></label>` : ''}
+              <label class="f">ต้นทุน ฿/kg<input class="in num" type="number" inputmode="decimal" value="${r.perkg}" oninput="qkSet(${i},'perkg',this.value)"></label>`}</div>
+          <div class="row" style="margin-top:6px"><span id="qkt${i}" class="small">${qkLine(c)}</span><button class="btn sm ghost danger" style="margin-left:auto" onclick="QK.rows.splice(${i},1);qkSave();render()">ลบ</button></div></div>`; }).join('')}</div>
+      <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:12px"><label class="row small"><input type="checkbox" class="ck" ${QK.addCost ? 'checked' : ''} onchange="QK.addCost=this.checked;qkSave()"> ลงต้นทุนใน Monthly Cost</label>
+        <label class="row small"><input type="checkbox" class="ck" ${QK.updCost ? 'checked' : ''} onchange="QK.updCost=this.checked;qkSave()"> อัปเดตต้นทุนสินค้าเป็นราคานี้</label></div>
+      <div class="row" style="margin-top:12px"><b id="qksum">รวมต้นทุน ${baht(sum)}</b><button class="btn pri" style="margin-left:auto" onclick="qkSaveAll()" ${okN ? '' : 'disabled'}>บันทึกรับเข้า ${okN} รายการ</button></div></div>` : ''}
+  </div>`;
+  return shell('quick', '💬 รับของด่วน', 'จดของที่ได้จากแพ แล้วบันทึกรับเข้าสต็อกทีเดียว', `<a class="btn" href="#/stock">‹ Stock</a>`, body);
+}
+const qkLine = c => !c.p ? '<span style="color:var(--orange)">เลือกสินค้าก่อน</span>' : !c.ok ? '<span style="color:var(--orange)">ใส่น้ำหนัก' + (c.pk ? '/จำนวนแพ็ค' : '') + 'ก่อน</span>'
+  : `✓ ${esc(c.p.name)} · ${c.pk ? c.n + ' แพ็ค · ' : ''}${fmtW(c.g)}${c.total ? ` · ต้นทุน <b>${baht(c.total, 2)}</b>${c.pk ? '' : ` (${baht(c.perkg, 2)}/kg)`}` : ' · <span style="color:var(--orange)">ยังไม่ใส่ต้นทุน</span>'}`;
+function qkRun() { const t = ($('#qktext') || {}).value ?? QK.text; QK.text = t; QK.rows = qkParse(t); qkSave(); render(); if (!QK.rows.length) toast('ยังไม่มีรายการ · พิมพ์บรรทัดละ 1 รายการ'); }
+function qkSet(i, k, v, rerender) { const r = QK.rows[i]; if (!r) return; r[k] = v; if (k === 'pid') { r.warn = r.warn.filter(w => w !== 'ไม่รู้จักสินค้า'); const p = P(v); r.pack_id = p && r.packs && hasPackMethod(p) ? (allPacks(p)[0] || {}).id || '' : ''; }
+  if (k === 'kg' || k === 'packs' || k === 'perkg' || k === 'perpack') r.total = '';
+  qkSave(); if (rerender) return render(); const el = $('#qkt' + i); if (el) el.innerHTML = qkLine(qkCalc(r));
+  const sm = $('#qksum'); if (sm) sm.textContent = 'รวมต้นทุน ' + baht(QK.rows.map(qkCalc).reduce((s, c) => s + (c.ok ? c.total : 0), 0)); }
+function qkSaveAll() {
+  const list = QK.rows.map(r => ({r, c:qkCalc(r)})).filter(x => x.c.ok); if (!list.length) return;
+  const now = new Date().toISOString(), date = QK.date || today(), sup = String(QK.supplier || '').trim(), codes = [];
+  list.forEach(({r, c}) => { const p = c.p; p.unit = 'kg'; p.stock_enabled = true; p.updated_at = now;
+    const pcs = !c.pk && tracksPcs(p) ? Math.max(0, Math.round(+r.pcs || 0)) : 0;
+    const lot = {id:uid('L'), lot_code:lotCode(date), product_id:p.id, received_at:date, supplier:sup, grade:c.pk ? '' : String(r.grade || '').trim(), received_g:c.g, received_pcs:pcs || null, piece_weights:[], cost_total:c.total, cost_per_kg:Math.round(c.perkg * 100) / 100, notes:'รับของด่วน: ' + r.raw.slice(0, 200), created_at:now, created_by:USER?.email || ''};
+    if (c.pk) Object.assign(lot, {mode:'pack', pack_id:c.pk.id, pack_name:c.pk.name, pack_g:+c.pk.g || 0, received_packs:c.n, received_pcs:null});
+    else if (isPBW(p)) lot.mode = 'count';
+    DB.stock_lots.push(lot); codes.push(lot.lot_code);
+    mv({type:'RECEIVE', product_id:p.id, lot_id:lot.id, grams:c.g, pcs, packs:c.pk ? c.n : 0, reason:`รับเข้า ${lot.lot_code}${c.pk ? ' · 📦 ' + c.pk.name + ' ' + c.n + ' แพ็ค' : ''}${lot.grade ? ' · ' + lot.grade : ''}${sup ? ' · ' + sup : ''}`});
+    if (QK.addCost && c.total > 0) DB.costs.push({id:uid('K'), date, category:p.category, description:`รับ${p.name}${c.pk ? ' ' + c.pk.name + ' ' + c.n + ' แพ็ค' : ''}${lot.grade ? ' ' + lot.grade : ''} ${fmtW(c.g)} (${lot.lot_code})${sup ? ' — ' + sup : ''}`, amount:c.total, paid:0, notes:'จากรับของด่วน', lot_id:lot.id});
+    if (QK.updCost && c.total > 0) { if (c.pk) methodsOf(p).forEach(m => packsOf(m).forEach(s => { if (s.id === c.pk.id) s.cost = Math.round(c.total / c.n * 100) / 100; })); else p.cost_per_unit = Math.round(c.perkg * 100) / 100; } });
+  QK.text = ''; QK.rows = []; qkSave(); save(); toast(`รับเข้าแล้ว ${list.length} รายการ · ${codes[0]}${codes.length > 1 ? ' – ' + codes[codes.length - 1] : ''}`); go('#/stock');
+}
 function spoilPiece(pid, id) {
   const pc = pieceStates(pid).find(x => x.id === id); if (!pc || pc.state !== 'available') return toast('ทำได้เฉพาะตัวที่ยังว่าง');
   confirmModal(`บันทึกปลาตัว <b>${fmtW(pc.g)}</b> (${pc.lot_code}) ว่า <b>เสีย / คัดทิ้ง</b>?`, 'บันทึกว่าเสีย', () => {
@@ -3044,6 +3146,7 @@ function render() {
     case 'yield': html = vYield(); break;
     case 'stock': html = parts[1] ? vStockProduct(parts[1]) : vStock(); break;
     case 'stockcount': html = vStockCount(); break;
+    case 'quick': html = vQuick(); break;
     case 'cost': html = vCost(); break;
     case 'products': html = vProducts(q); break;
     case 'customers': html = vCustomers(q); break;
