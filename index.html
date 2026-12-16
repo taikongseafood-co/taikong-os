@@ -502,7 +502,7 @@ function orderNumberFor(dateStr, counters, orders = []) {
    ไม่รวมค่าใช้จ่ายดำเนินงาน (โฆษณา ค่าไฟ ค่าแรง ค่าเช่า) · ค่าส่งถือว่าเก็บมาเท่ากับที่จ่ายขนส่ง */
 function calcOrder(o) {
   o.items.forEach(it => {
-    it.revenue = round2(it.selling_price * it.quantity);
+    it.revenue = it.round_down ? (Array.isArray(it.piece_gs) && it.piece_gs.length ? it.piece_gs.reduce((s, g) => s + piecePrice(g, it.selling_price), 0) : piecePrice(it.quantity * 1000, it.selling_price)) : round2(it.selling_price * it.quantity);
     it.cost = round2(it.cost_per_unit * it.quantity);
     it.profit = round2(it.revenue - it.cost);
   });
@@ -642,7 +642,7 @@ function onRemote(val) {
   if (!val || !val.private || !val.private.meta) { LASTFLAT = {}; save(); }      // ครั้งแรก: สร้างค่าเริ่มต้น (ข้อมูลว่าง)
   else if (fixed || (!STALE && REMOTE_BUILD < APP_BUILD)) { if (REMOTE_BUILD < APP_BUILD) delete LASTFLAT['private/meta']; save(); }   // ประกาศเวอร์ชันโค้ดนี้บน server
   scheduleHeal();                                                               // G2: ตรวจ public/catalog ให้ตรงกับข้อมูลล่าสุด
-  if (first) return render();
+  if (first) { setTimeout(() => { expireMenuOrders(); processRequests(); }, 500); return render(); }
   if (JSON.stringify(LASTFLAT) === JSON.stringify(prevFlat)) return;           // เป็นข้อมูลที่เราเพิ่งเขียนเอง
   const busy = $('#ov') || /^#\/order\/(new|.+\/edit)/.test(location.hash) || location.hash.startsWith('#/settings');
   if (busy) { PENDING_REMOTE = true;
@@ -980,15 +980,16 @@ function lineCalc(l) {
     return {p, m, s:null, pk, n, grade:'', g, kg:g / 1000, pcs:0, weighed:true, pick:false, tier:'ปลีก', orig, price, cost, rev, c, profit:rev - c}; }
   const piece = tracksPcs(p); let g = 0, pcs = 0, weighed = true, pick = false;
   if (canPick(p, m) && (l.pmode || (m.type === 'PIECE_ACTUAL_WEIGHT' ? 'pick' : 'count')) === 'pick') { pick = true; const ix = pieceIndex(p.id); pcs = (l.piece_ids || []).length; g = (l.piece_ids || []).reduce((s, id) => s + (ix[id]?.g || 0), 0); }
-  else if (m.type === 'PIECE_ACTUAL_WEIGHT') { pcs = Math.max(0, Math.round(+l.pcs || 0)); const ag = toG(l.actual_kg); if (ag > 0) g = ag; else { g = Math.round(pcs * countAvgG(p.id)); weighed = false; } }   // ระบุจำนวนตัว: รอชั่งจริง
-  else { g = toG(l.kg); if (piece) { pcs = Math.max(0, Math.round(+l.actual_pcs || 0)); weighed = pcs > 0; } }
+  else if (m.type === 'PIECE_ACTUAL_WEIGHT') { pcs = Math.max(0, Math.round(+l.pcs || 0)); g = toG(l.actual_kg); }   // ระบุจำนวนตัว + น้ำหนักรวม (ชั่งไว้แล้วตอนรับเข้า ไม่มีขั้นชั่งซ้ำ)
+  else { g = toG(l.kg); if (piece) pcs = Math.max(0, Math.round(+l.actual_pcs || 0)); }   // จำนวนตัวไม่บังคับ
   const s = sizesOf(m).length ? (sizesOf(m).find(x => x.id === l.size_id) || sizesOf(m)[0]) : null;   // ตามไซซ์: ราคา + ราคาส่งของไซซ์นั้น
   const kg = g / 1000, keep = l.snap && l.snap.product_id === l.product_id && l.snap.method_id === m.id && (l.snap.size_id || '') === (s ? s.id : '');   // รายการเดิม: ราคา/ต้นทุน snapshot
   const t = keep ? {tier:l.snap.price_tier, price:l.snap.original_price} : tierForM(s || m, kg);
   const cost = keep ? l.snap.cost_per_unit : (+p.cost_per_unit || 0);
   const price = l.override && l.selling_price != null ? +l.selling_price : t.price;
-  const rev = priceOfG(g, price), c = priceOfG(g, cost);
-  return {p, m, s, grade:s ? s.grade : '', g, kg, pcs, weighed, pick, tier:t.tier, orig:t.price, price, cost, rev, c, profit:rev - c};
+  const whole = m.type === 'PIECE_ACTUAL_WEIGHT' || pick, pgs = pick ? (l.piece_ids || []).map(id => (pieceIndex(p.id)[id] || {}).g || 0) : null;
+  const rev = whole ? (pgs ? pgs.reduce((s, x) => s + piecePrice(x, price), 0) : piecePrice(g, price)) : priceOfG(g, price), c = priceOfG(g, cost);
+  return {whole, pgs, p, m, s, grade:s ? s.grade : '', g, kg, pcs, weighed, pick, tier:t.tier, orig:t.price, price, cost, rev, c, profit:rev - c};
 }
 function vOrderForm(existing) {
   if (!F || (existing && F.id !== existing.id) || (!existing && F.id)) F = existing ? draftFromOrder(existing) : newDraft();
@@ -1048,18 +1049,18 @@ function refreshForm(itemsToo) {
       else if (m && m.type === 'PIECE_ACTUAL_WEIGHT') {
         const ps = availPieces(p.id, l.piece_ids), pick = (l.pmode || 'pick') === 'pick';
         ctl = `<div class="seg" style="width:max-content"><button type="button" class="${pick ? 'on' : ''}" onclick="F.items[${i}].pmode='pick';refreshForm(true)">🐟 เลือกตัวที่ชั่งไว้</button><button type="button" class="${!pick ? 'on' : ''}" onclick="F.items[${i}].pmode='count';F.items[${i}].piece_ids=[];refreshForm(true)">ระบุจำนวนตัว</button></div>
-          ${pick ? (ps.length ? `<div class="row" style="gap:6px">${ps.map(x => `<label class="pchip ${(l.piece_ids || []).includes(x.id) ? 'on' : ''}"><input type="checkbox" ${(l.piece_ids || []).includes(x.id) ? 'checked' : ''} onchange="togglePiece(${i},'${x.id}',this.checked)"> <b class="num">${fmtW(x.g)}</b> <span class="num">${baht(priceOfG(x.g, lc.price))}</span></label>`).join('')}</div>` : '<span class="small" style="color:var(--red)">ไม่มีปลาที่ชั่งรายตัวว่าง · เลือก "ระบุจำนวนตัว"</span>')
+          ${pick ? (ps.length ? `<div class="row" style="gap:6px">${ps.map(x => `<label class="pchip ${(l.piece_ids || []).includes(x.id) ? 'on' : ''}"><input type="checkbox" ${(l.piece_ids || []).includes(x.id) ? 'checked' : ''} onchange="togglePiece(${i},'${x.id}',this.checked)"> <b class="num">${fmtW(x.g)}</b> <span class="num">${baht(piecePrice(x.g, lc.price))}</span></label>`).join('')}</div>` : '<span class="small" style="color:var(--red)">ไม่มีปลาที่ชั่งรายตัวว่าง · เลือก "ระบุจำนวนตัว"</span>')
             : `<div class="r"><label class="f">จำนวนตัว<input class="in num" type="number" inputmode="numeric" min="1" step="1" value="${l.pcs}" oninput="F.items[${i}].pcs=+this.value;refreshLine(${i})"></label>
-               <label class="f">น้ำหนักจริง (kg) ถ้าชั่งแล้ว<input class="in num" type="number" inputmode="decimal" step="0.001" min="0" value="${l.actual_kg}" placeholder="ชั่งตอนแพ็ก" oninput="F.items[${i}].actual_kg=this.value;refreshLine(${i})"></label></div>`}`;
+               <label class="f">น้ำหนักรวม (kg)<input class="in num" type="number" inputmode="decimal" step="0.001" min="0" value="${l.actual_kg}" placeholder="เช่น 1.25" oninput="F.items[${i}].actual_kg=this.value;refreshLine(${i})"></label></div>`}`;
       } else if (m && canPick(p, m) && (l.pmode === 'pick' || availPieces(p.id, l.piece_ids).length)) {
         const ps = availPieces(p.id, l.piece_ids), pick = l.pmode === 'pick';
         ctl = `<div class="seg" style="width:max-content"><button type="button" class="${!pick ? 'on' : ''}" onclick="F.items[${i}].pmode='count';F.items[${i}].piece_ids=[];refreshForm(true)">⚖️ ชั่งน้ำหนักเอง</button><button type="button" class="${pick ? 'on' : ''}" onclick="F.items[${i}].pmode='pick';refreshForm(true)">🐟 เลือกตัวที่ชั่งไว้ (${ps.length})</button></div>
-          ${pick ? `<div class="row" style="gap:6px">${ps.map(x => `<label class="pchip ${(l.piece_ids || []).includes(x.id) ? 'on' : ''}"><input type="checkbox" ${(l.piece_ids || []).includes(x.id) ? 'checked' : ''} onchange="togglePiece(${i},'${x.id}',this.checked)"> <b class="num">${fmtW(x.g)}</b> <span class="num">${baht(priceOfG(x.g, lc.price))}</span></label>`).join('')}</div>`
+          ${pick ? `<div class="row" style="gap:6px">${ps.map(x => `<label class="pchip ${(l.piece_ids || []).includes(x.id) ? 'on' : ''}"><input type="checkbox" ${(l.piece_ids || []).includes(x.id) ? 'checked' : ''} onchange="togglePiece(${i},'${x.id}',this.checked)"> <b class="num">${fmtW(x.g)}</b> <span class="num">${baht(piecePrice(x.g, lc.price))}</span></label>`).join('')}</div>`
             : `<div class="r"><label class="f">น้ำหนัก (kg)<input class="in num" type="number" inputmode="decimal" step="0.001" min="0" value="${l.kg}" oninput="F.items[${i}].kg=this.value;refreshLine(${i})"></label>
-               <label class="f">จำนวนตัวจริง<input class="in num" type="number" inputmode="numeric" min="0" step="1" value="${l.actual_pcs}" placeholder="ใส่ตอนแพ็ก" oninput="F.items[${i}].actual_pcs=this.value;refreshLine(${i})"></label></div>`}`;
+               <label class="f">จำนวนตัว · ไม่บังคับ<input class="in num" type="number" inputmode="numeric" min="0" step="1" value="${l.actual_pcs}" placeholder="ไม่ระบุก็ได้" oninput="F.items[${i}].actual_pcs=this.value;refreshLine(${i})"></label></div>`}`;
       } else if (m) {
         ctl = `<div class="r"><label class="f">น้ำหนัก (kg)<input class="in num" type="number" inputmode="decimal" step="0.001" min="0" value="${l.kg}" oninput="F.items[${i}].kg=this.value;refreshLine(${i})"></label>
-          ${piece ? `<label class="f">จำนวนตัวจริง<input class="in num" type="number" inputmode="numeric" min="0" step="1" value="${l.actual_pcs}" placeholder="ใส่ตอนแพ็ก" oninput="F.items[${i}].actual_pcs=this.value;refreshLine(${i})"></label>` : ''}</div>`;
+          ${piece ? `<label class="f">จำนวนตัว · ไม่บังคับ<input class="in num" type="number" inputmode="numeric" min="0" step="1" value="${l.actual_pcs}" placeholder="ไม่ระบุก็ได้" oninput="F.items[${i}].actual_pcs=this.value;refreshLine(${i})"></label>` : ''}</div>`;
       }
       return `<div class="oline">
         <button class="x" title="ลบรายการ" aria-label="ลบรายการ" onclick="F.items.splice(${i},1);if(!F.items.length)F.items.push(newLine());refreshForm(true)">×</button>
@@ -1140,24 +1141,28 @@ function refreshTotals() {
       <div class="ln small muted"><span>Margin</span><span class="num">${rev ? (profit / rev * 100).toFixed(1) + '%' : '—'}</span></div>
     </div>`;
 }
-let SAVING = false;
-async function saveOrder() {
-  if (SAVING) return;
-  if (STALE) { staleLock(); return toast('ยังไม่ได้บันทึก · เครื่องนี้ต้องรีเฟรชเป็นเวอร์ชันใหม่ก่อน'); }
-  if (!F.customer_id || F.customer_id === '__new') return toast('เลือกลูกค้าก่อนบันทึก');
-  const lines = F.items.filter(l => { const lc = lineCalc(l); return lc && (lc.g > 0 || (lc.pick && (l.piece_ids || []).length) || (!lc.pick && lc.m.type === 'PIECE_ACTUAL_WEIGHT' && lc.pcs > 0)); });
-  if (!lines.length) return toast('เพิ่มสินค้าอย่างน้อย 1 รายการ');
-  const bad = Object.values(stockNeedCheck({...F, items:lines})).filter(x => !x.ok);
-  if (bad.length) return toast('สต็อกไม่พอ: ' + bad.map(x => `${x.p.name} ${x.txt}`).join(' · ') + ' · รับสินค้าเข้าหรือจัดสรร Stock ก่อน');
-  const items = lines.map(l => { const lc = lineCalc(l), p = lc.p, m = lc.m, ix = pieceIndex(p.id), ids = lc.pick ? [...(l.piece_ids || [])] : [];
+function itemsFromLines(lines) {
+  return lines.map(l => { const lc = lineCalc(l), p = lc.p, m = lc.m, ix = pieceIndex(p.id), ids = lc.pick ? [...(l.piece_ids || [])] : [];
     if (lc.pk) return {id:l.snap?.id || uid('I'), product_id:p.id, method_id:m.id, method_type:'PACK', method_name:m.name, pack_id:lc.pk.id, size_id:lc.pk.id, pack_name:lc.pk.name, pack_g:+lc.pk.g || 0,
       product_name:p.name + ' · ' + lc.pk.name, category:p.category, unit:'แพ็ค', quantity:lc.n, price_tier:'ปลีก', original_price:lc.orig, selling_price:lc.price, cost_per_unit:lc.cost};
     const it = {id:l.snap?.id || uid('I'), product_id:p.id, method_id:m.id, method_type:m.type, method_name:m.name, ...(lc.s ? {size_id:lc.s.id, grade:lc.s.grade} : {}),
       product_name:p.name + ' · ' + (lc.s ? lc.s.grade : m.name) + (ids.length ? ' · ตัว ' + ids.map(id => fmtW(ix[id]?.g || 0)).join(', ') : ''),
       category:p.category, unit:'kg', quantity:lc.kg, price_tier:lc.tier, original_price:lc.orig, selling_price:lc.price, cost_per_unit:lc.cost};
-    if (tracksPcs(p)) Object.assign(it, {needs_weigh:true, weighed:lc.weighed, actual_g:lc.weighed ? lc.g : 0, actual_pcs:lc.weighed ? lc.pcs : 0,
+    if (tracksPcs(p)) Object.assign(it, {needs_weigh:false, weighed:true, actual_g:lc.g, actual_pcs:lc.pcs,
       req_pcs:m.type === 'PIECE_ACTUAL_WEIGHT' && !lc.pick ? lc.pcs : 0, piece_ids:ids});
+    if (lc.whole) { it.round_down = true; if (lc.pgs) it.piece_gs = lc.pgs; }   // ขายเป็นตัว: ยอดปัดลงเป็นบาทเต็ม
     return it; });
+}
+let SAVING = false;
+async function saveOrder() {
+  if (SAVING) return;
+  if (STALE) { staleLock(); return toast('ยังไม่ได้บันทึก · เครื่องนี้ต้องรีเฟรชเป็นเวอร์ชันใหม่ก่อน'); }
+  if (!F.customer_id || F.customer_id === '__new') return toast('เลือกลูกค้าก่อนบันทึก');
+  const lines = F.items.filter(l => { const lc = lineCalc(l); return lc && (lc.g > 0 || (lc.pick && (l.piece_ids || []).length) || false); });
+  if (!lines.length) return toast('เพิ่มสินค้าอย่างน้อย 1 รายการ');
+  const bad = Object.values(stockNeedCheck({...F, items:lines})).filter(x => !x.ok);
+  if (bad.length) return toast('สต็อกไม่พอ: ' + bad.map(x => `${x.p.name} ${x.txt}`).join(' · ') + ' · รับสินค้าเข้าหรือจัดสรร Stock ก่อน');
+  const items = itemsFromLines(lines);
   let o; const isNew = !F.id; SAVING = true;
   if (F.id) {
     o = DB.orders.find(x => x.id === F.id);
@@ -2447,7 +2452,7 @@ function vStock() {
     </tbody></table></div>` : `<div class="empty">ยังไม่มีสินค้าที่ติดตามสต็อก<br><button class="btn pri" style="margin-top:12px" onclick="receiveModal()">＋ รับสินค้าเข้าครั้งแรก</button></div>`}</div>
     ${off.length && on.length ? `<div class="card"><h3>ยังไม่ได้ติดตามสต็อก</h3><p class="small muted" style="margin-top:0">รับสินค้าเข้าครั้งแรกเพื่อเริ่มนับ · ก่อนหน้านั้นออเดอร์จะไม่ตัดสต็อกสินค้าเหล่านี้</p><div class="row">${off.map(p => `<button class="btn sm" onclick="receiveModal('${p.id}')">＋ ${esc(p.name)}</button>`).join('')}</div></div>` : ''}
   </div>`;
-  return shell('stock', 'Stock', 'สต็อกจริงชุดเดียว → จัดสรรช่องทาง → จอง → ขาย', `<button class="btn pri" onclick="receiveModal()">＋ รับสินค้าเข้า</button>`, body);
+  return shell('stock', 'Stock', 'สต็อกจริงชุดเดียว → จัดสรรช่องทาง → จอง → ขาย', `<a class="btn" href="#/stockcount">📋 นับสต็อกทั้งร้าน</a><button class="btn pri" onclick="receiveModal()">＋ รับสินค้าเข้า</button>`, body);
 }
 /* สรุปสต็อกตามไซซ์ (จาก Lot) · เรียงตามไซซ์ในวิธีขาย "ตามไซซ์" ก่อน · Lot ที่ไม่ระบุไซซ์อยู่ท้าย */
 function gradeSummary(p) {
@@ -2598,7 +2603,7 @@ function catalogProduct(p, i) {
   const pm = ms.find(m => m.type === 'PIECE_ACTUAL_WEIGHT') || ms.find(m => m.type === 'WEIGHT');   // ปลาที่ชั่งรายตัว: ราคาตามวิธี "ขายเป็นตัว" (ถ้าไม่มี ใช้ "ตามน้ำหนัก")
   if (pm) { o.pieces_by = String(pm.name || ''); o.pieces_by_id = String(pm.id); }
   if (pm && tracksPcs(p) && stockOn(p))   // ปลารายตัวที่ชั่งไว้และยังว่าง: น้ำหนัก + ราคา (ไม่มีรหัส Lot/ต้นทุน)
-    o.pieces = pieceStates(p.id).filter(x => x.state === 'available').sort((a, b) => b.g - a.g).slice(0, 40).map(x => { const gr = (DB.stock_lots.find(l => l.id === x.lot_id) || {}).grade; return {k:String(x.id), g:x.g, price:priceOfG(x.g, pm.price), ...(gr ? {grade:gr} : {})}; });
+    o.pieces = pieceStates(p.id).filter(x => x.state === 'available').sort((a, b) => b.g - a.g).slice(0, 40).map(x => { const gr = (DB.stock_lots.find(l => l.id === x.lot_id) || {}).grade; return {k:String(x.id), g:x.g, price:piecePrice(x.g, pm.price), ...(gr ? {grade:gr} : {})}; });
   if (pm && pm.type === 'PIECE_ACTUAL_WEIGHT' && tracksPcs(p) && stockOn(p)) { const st = stockOf(p.id), wg = st.g - st.packG; if (st.pc > 0 && wg > 0) o.avg_piece_g = Math.round(wg / st.pc / 10) * 10; }   // น้ำหนักเฉลี่ยต่อตัว (ข้อมูลประกอบ)
   return o;
 }
@@ -2762,6 +2767,7 @@ const isPBW = p => !!p && p.stock_type === 'PIECE_BY_WEIGHT';          // นั
 const tracksPcs = isPBW;
 const methodsOf = p => (p && Array.isArray(p.methods) && p.methods.length) ? p.methods : [];
 const methodOf = (p, mid) => methodsOf(p).find(m => m.id === mid) || methodsOf(p)[0] || null;
+const piecePrice = (g, perKg) => Math.floor(priceOfG(g, perKg) + 1e-9);   // ขายเป็นตัว: ปัดเศษสตางค์ลงเป็นบาทเต็ม
 const priceOfG = (g, perKg) => Math.round((+g || 0) * (+perKg || 0) / 10) / 100;  // กรัม × ฿/kg → ปัดเป็นสตางค์ตอนท้ายเท่านั้น
 function tierForM(m, kg) {
   if (kg >= 20 && +m.price_20kg > 0) return {tier:'20kg', price:+m.price_20kg};
@@ -2771,7 +2777,10 @@ function tierForM(m, kg) {
 }
 /* ย้ายข้อมูลรุ่นเก่า → โมเดลใหม่ (ทำครั้งเดียว อัตโนมัติ) */
 function migrateModel(d) {
-  let fixed = false;
+  /* เลิกขั้น "รอชั่งน้ำหนักจริง": ใช้น้ำหนักที่บันทึกไว้เป็นยอดจริง (น้ำหนักชั่งตอนรับเข้าสต็อกแล้ว) */
+  let nw = false; [...d.orders, ...d.trash_orders].forEach(o => (o.items || []).forEach(i => { if (i.needs_weigh && !i.weighed) {
+    i.weighed = true; i.actual_g = Math.round((+i.quantity || 0) * 1000); i.actual_pcs = +i.actual_pcs || +i.req_pcs || 0; nw = true; } }));
+  let fixed = nw;
   [...d.products, ...d.trash_products].forEach(p => {
     const old = p.stock_type || 'WEIGHT_ONLY';
     if (!Array.isArray(p.methods) || !p.methods.length) {
@@ -2924,6 +2933,79 @@ function poolPiece(pid, id) {
     const lot = DB.stock_lots.find(l => l.id === pc.lot_id); const x = lot.pieces.find(q => q.id === id); x.out = 'pooled'; x.out_at = new Date().toISOString();
     mv({type:'ADJUSTMENT', product_id:pid, lot_id:lot.id, piece_id:id, grams:0, pcs:0, reason:`ปลดปลาตัว ${fmtW(pc.g)} เป็นของรวม`}); save(); render(); toast('ปลดเป็นของรวมแล้ว'); });
 }
+/* ---------- นับสต็อกทั้งร้าน: ทุกสินค้า ทุก Lot ในหน้าเดียว · ช่องว่าง = ไม่ได้นับ (ไม่เปลี่ยน) · บันทึกครั้งเดียว ---------- */
+const CNT_KEY = 'tk-count-draft';
+let CNT = (() => { try { return JSON.parse(localStorage.getItem(CNT_KEY) || '{}') || {}; } catch (e) { return {}; } })();   // {lots:{id:{kg,n}}, gone:{pieceId:true}}
+CNT.lots = CNT.lots || {}; CNT.gone = CNT.gone || {};
+const cntSave = () => { try { localStorage.setItem(CNT_KEY, JSON.stringify(CNT)); } catch (e) {} };
+function cntRows() {
+  return DB.products.filter(stockOn).sort((a, b) => (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name)).map(p => {
+    const st = stockOf(p.id), pks = packStock(p.id), ps = pieceStates(p.id).filter(x => x.state === 'available');
+    const lots = st.lots.map(l => { const pack = isPackLot(l), pr = pack ? (pks.rem[l.id] || {n:0, g:0}) : null, r = pack ? {g:pr.g, pc:pr.n} : st.rem[l.id];
+      return {l, pack, pieces:l.mode === 'pieces', r, avail:l.mode === 'pieces' ? ps.filter(x => x.lot_id === l.id) : []}; })
+      .filter(x => x.pieces ? x.avail.length : (x.r.g > 0 || x.r.pc > 0));
+    return {p, st, lots, resW:Object.values(st.R || {}).reduce((s, v) => s + v, 0), resP:pks.res};
+  }).filter(x => x.lots.length);
+}
+function cntDelta(x, c) {   // ส่วนต่างจากที่นับ (null = ยังไม่ได้นับ)
+  if (!c) return null; const r = x.r;
+  if (x.pack) { if (c.n === '' || c.n == null) return null; const n = Math.max(0, Math.round(+c.n)), avg = r.pc > 0 ? r.g / r.pc : +x.l.pack_g || 0; return {dg:n === 0 ? -r.g : Math.round((n - r.pc) * avg), dpc:n - r.pc}; }
+  const hasKg = c.kg !== '' && c.kg != null, hasN = c.n !== '' && c.n != null; if (!hasKg && !hasN) return null;
+  const dg = hasKg ? toG(c.kg) - r.g : 0, dpc = hasN ? Math.max(0, Math.round(+c.n)) - r.pc : (hasKg && toG(c.kg) === 0 ? -r.pc : 0);
+  return {dg, dpc};
+}
+function vStockCount() {
+  const rows = cntRows(), dn = Object.keys(CNT.lots).filter(k => CNT.lots[k] && ((CNT.lots[k].kg ?? '') !== '' || (CNT.lots[k].n ?? '') !== '')).length + Object.keys(CNT.gone).length;
+  const body = `<div class="stack">
+    <div class="note"><b>วิธีนับ</b> · ใส่ยอดที่นับได้จริงของแต่ละ Lot · <b>ช่องว่าง = ไม่ได้นับ</b> (ไม่เปลี่ยน) · ปลาที่ชั่งรายตัว ติ๊กออกตัวที่หาไม่เจอ/เสีย · ของที่แพ็กไว้ให้ออเดอร์ที่ยังไม่ส่ง <b>ให้นับรวมด้วย</b> · ร่างที่กรอกจะจำไว้ในเครื่องนี้จนกว่าจะบันทึก</div>
+    ${rows.map(({p, st, lots, resW, resP}) => { const piece = tracksPcs(p);
+      return `<div class="card"><div class="hd"><h3>${esc(p.name)}</h3><span class="small muted">ในระบบ ${fmtW(st.g)}${st.pc ? ' · ' + st.pc + ' ตัว' : ''}</span><div class="grow"></div>
+        <button class="btn sm" onclick="cntFill('${p.id}','sys')">ตรงกับระบบ</button><button class="btn sm ghost danger" onclick="cntFill('${p.id}','zero')">หมดทุก Lot</button></div>
+        ${resW > 0 || resP > 0 ? `<div class="small" style="color:var(--orange);margin-bottom:8px">มีของที่จองให้ออเดอร์ยังไม่ส่ง ${resW > 0 ? fmtW(resW) : ''}${resP ? ' ' + resP + ' แพ็ค' : ''} · นับรวมด้วยถ้ายังอยู่ในร้าน</div>` : ''}
+        <div class="tw"><table class="t"><thead><tr><th>Lot</th><th class="r">ในระบบ</th><th>นับได้จริง</th><th class="r">ส่วนต่าง</th></tr></thead><tbody>
+        ${lots.map(x => { const l = x.l, c = CNT.lots[l.id] || {}, tag = x.pack ? '📦 ' + esc(l.pack_name || 'แพ็ค') : x.pieces ? '🐟 รายตัว' : esc(l.grade || '');
+          if (x.pieces) return `<tr><td><b>${l.lot_code}</b> <span class="tag">${tag}</span></td><td class="r num">${x.avail.length} ตัว</td><td colspan="2"><div class="row" style="gap:6px">${x.avail.map(f => `<label class="pchip ${CNT.gone[f.id] ? '' : 'on'}"><input type="checkbox" ${CNT.gone[f.id] ? '' : 'checked'} onchange="cntGone('${f.id}',!this.checked)"> <b class="num">${fmtW(f.g)}</b></label>`).join('')}</div><div class="small muted" style="margin-top:4px">ติ๊กออก = หาไม่เจอ / เสีย</div></td></tr>`;
+          const d = cntDelta(x, c);
+          return `<tr><td><b>${l.lot_code}</b> ${tag ? `<span class="tag">${tag}</span>` : ''}<div class="small muted">${fmtD(l.received_at)}</div></td>
+            <td class="r num">${x.pack ? x.r.pc + ' แพ็ค' : fmtW(x.r.g)}${!x.pack && piece && x.r.pc ? `<div class="small muted">${x.r.pc} ตัว</div>` : ''}</td>
+            <td><div class="row" style="gap:6px;flex-wrap:nowrap">${x.pack ? `<input class="in num" style="width:110px" type="number" inputmode="numeric" min="0" step="1" placeholder="แพ็ค" value="${c.n ?? ''}" oninput="cntSet('${l.id}','n',this.value)">`
+              : `<input class="in num" style="width:120px" type="number" inputmode="decimal" min="0" step="0.001" placeholder="kg" value="${c.kg ?? ''}" oninput="cntSet('${l.id}','kg',this.value)">${piece ? `<input class="in num" style="width:90px" type="number" inputmode="numeric" min="0" step="1" placeholder="ตัว" value="${c.n ?? ''}" oninput="cntSet('${l.id}','n',this.value)">` : ''}`}</div></td>
+            <td class="r num" id="cd_${l.id}">${cntDTxt(x, d)}</td></tr>`; }).join('')}
+        </tbody></table></div></div>`; }).join('') || '<div class="card empty">ไม่มีสินค้าที่มีสต็อกคงเหลือ</div>'}
+    <div class="card" style="position:sticky;bottom:12px;z-index:5"><div class="row"><span id="cntsum" class="small">${dn ? `กรอกแล้ว ${dn} รายการ` : 'ยังไม่ได้กรอก'}</span><div class="grow"></div>
+      <button class="btn ghost" style="margin-left:auto" onclick="cntClear()">ล้างร่าง</button><button class="btn pri" onclick="cntConfirm()">บันทึกผลนับ</button></div></div></div>`;
+  return shell('stock', 'นับสต็อกทั้งร้าน', 'ใส่ยอดที่นับได้จริง · ระบบบันทึกส่วนต่างเป็นรายการ "ปรับสต็อก (นับสต็อก)" ให้ · ประวัติเดิมอยู่ครบ', `<a class="btn" href="#/stock">‹ Stock</a>`, body);
+}
+const cntDTxt = (x, d) => !d ? '<span class="muted">—</span>' : (!d.dg && !d.dpc) ? '<span style="color:var(--green)">✓ ตรง</span>'
+  : `<span style="color:${d.dg < 0 || d.dpc < 0 ? 'var(--red)' : 'var(--green)'}">${x.pack ? (d.dpc > 0 ? '+' : '') + d.dpc + ' แพ็ค' : (d.dg > 0 ? '+' : '') + fmtW(d.dg)}${!x.pack && d.dpc ? ` / ${d.dpc > 0 ? '+' : ''}${d.dpc} ตัว` : ''}</span>`;
+function cntFind(lid) { for (const row of cntRows()) { const x = row.lots.find(y => y.l.id === lid); if (x) return x; } return null; }
+function cntSet(lid, k, v) { CNT.lots[lid] = CNT.lots[lid] || {}; CNT.lots[lid][k] = v; cntSave(); const sm = $('#cntsum'); if (sm) sm.textContent = 'กรอกแล้ว ' + (Object.values(CNT.lots).filter(c => c && ((c.kg ?? '') !== '' || (c.n ?? '') !== '')).length + Object.keys(CNT.gone).length) + ' รายการ'; const x = cntFind(lid), el = $('#cd_' + lid); if (x && el) el.innerHTML = cntDTxt(x, cntDelta(x, CNT.lots[lid])); }
+function cntGone(id, v) { if (v) CNT.gone[id] = true; else delete CNT.gone[id]; cntSave(); }
+function cntFill(pid, how) { const row = cntRows().find(r => r.p.id === pid); if (!row) return;
+  row.lots.forEach(x => { if (x.pieces) { x.avail.forEach(f => { if (how === 'zero') CNT.gone[f.id] = true; else delete CNT.gone[f.id]; }); return; }
+    CNT.lots[x.l.id] = x.pack ? {n:how === 'zero' ? '0' : String(x.r.pc)} : {kg:how === 'zero' ? '0' : String(x.r.g / 1000), ...(tracksPcs(row.p) ? {n:how === 'zero' ? '0' : (x.r.pc ? String(x.r.pc) : '')} : {})}; });
+  cntSave(); render(); }
+function cntClear() { confirmModal('ล้างค่าที่กรอกไว้ทั้งหมด?', 'ล้างร่าง', () => { CNT = {lots:{}, gone:{}}; cntSave(); render(); }, true); }
+function cntPlan() {
+  const ch = []; cntRows().forEach(row => row.lots.forEach(x => {
+    if (x.pieces) { x.avail.filter(f => CNT.gone[f.id]).forEach(f => ch.push({p:row.p, x, piece:f})); return; }
+    const d = cntDelta(x, CNT.lots[x.l.id]); if (d && (d.dg || d.dpc)) ch.push({p:row.p, x, d}); }));
+  return ch;
+}
+function cntConfirm() {
+  const ch = cntPlan(); if (!ch.length) return toast('ไม่มีอะไรเปลี่ยน · กรอกยอดที่นับได้ก่อน');
+  const bad = ch.find(c => c.d && (c.x.r.g + c.d.dg < 0 || c.x.r.pc + c.d.dpc < 0)); if (bad) return toast(`${bad.p.name} ${bad.x.l.lot_code}: ยอดติดลบไม่ได้`);
+  const minus = ch.reduce((s, c) => s + (c.piece ? c.piece.g : Math.max(0, -c.d.dg)), 0), plus = ch.reduce((s, c) => s + (c.d ? Math.max(0, c.d.dg) : 0), 0);
+  confirmModal(`บันทึกผลนับ <b>${ch.length}</b> รายการ<br>ลดลงรวม <b>${fmtW(minus)}</b> · เพิ่มขึ้นรวม <b>${fmtW(plus)}</b><br><span class="small muted">แนะนำดาวน์โหลดข้อมูลสำรองก่อน (Settings)</span>`, 'บันทึกผลนับ', cntApply);
+}
+function cntApply() {
+  const ch = cntPlan(), pids = new Set(), now = new Date().toISOString();
+  ch.forEach(c => { pids.add(c.p.id);
+    if (c.piece) { const lot = DB.stock_lots.find(l => l.id === c.x.l.id), f = (lot.pieces || []).find(q => q.id === c.piece.id); if (!f) return; f.out = 'spoiled'; f.out_at = now;
+      return mv({type:'SPOILAGE', product_id:c.p.id, lot_id:lot.id, piece_id:f.id, grams:-c.piece.g, pcs:-1, reason:`นับสต็อก · หาไม่เจอ/เสีย ตัว ${fmtW(c.piece.g)}`}); }
+    mv({type:'ADJUSTMENT', product_id:c.p.id, lot_id:c.x.l.id, grams:c.d.dg, pcs:c.x.pack ? 0 : c.d.dpc, packs:c.x.pack ? c.d.dpc : 0, reason:'นับสต็อกทั้งร้าน' + (c.x.pack ? ' · 📦 ' + (c.x.l.pack_name || '') : '')}); });
+  pids.forEach(clampAlloc); CNT = {lots:{}, gone:{}}; cntSave(); save(); toast(`บันทึกผลนับแล้ว ${ch.length} รายการ`); go('#/stock');
+}
 function spoilPiece(pid, id) {
   const pc = pieceStates(pid).find(x => x.id === id); if (!pc || pc.state !== 'available') return toast('ทำได้เฉพาะตัวที่ยังว่าง');
   confirmModal(`บันทึกปลาตัว <b>${fmtW(pc.g)}</b> (${pc.lot_code}) ว่า <b>เสีย / คัดทิ้ง</b>?`, 'บันทึกว่าเสีย', () => {
@@ -2938,7 +3020,7 @@ function piecesSection(p) {
     ${ps.length ? `<div class="tw"><table class="t cards"><thead><tr><th>ปลารายตัว</th><th>ไซซ์ Lot</th><th class="r">${pm ? `ราคา (${pm.name} ฿${n2(pm.price)}/kg)` : 'ราคา'}</th><th>Lot</th><th>สถานะ</th><th></th></tr></thead><tbody>
     ${ps.map(x => { const o = x.order_id ? DB.orders.find(z => z.id === x.order_id) : null;
       const lg = (DB.stock_lots.find(l => l.id === x.lot_id) || {}).grade || '';
-      return `<tr><td><b class="num">${fmtW(x.g)}</b></td><td class="small">${esc(lg) || '<span class="muted">—</span>'}</td><td class="r num">${pm ? baht(priceOfG(x.g, pm.price)) : '—'}</td><td class="small muted num">${x.lot_code}</td><td><span class="${PSTATE[x.state][1]}">${PSTATE[x.state][0]}</span>${o ? ` <a class="small num" href="#/order/${o.order_number}">${o.order_number}</a>` : ''}</td>
+      return `<tr><td><b class="num">${fmtW(x.g)}</b></td><td class="small">${esc(lg) || '<span class="muted">—</span>'}</td><td class="r num">${pm ? baht(piecePrice(x.g, pm.price)) : '—'}</td><td class="small muted num">${x.lot_code}</td><td><span class="${PSTATE[x.state][1]}">${PSTATE[x.state][0]}</span>${o ? ` <a class="small num" href="#/order/${o.order_number}">${o.order_number}</a>` : ''}</td>
       <td class="r">${x.state === 'available' ? `<div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:nowrap"><button class="btn sm" onclick="poolPiece('${p.id}','${x.id}')">ปลดเป็นของรวม</button><button class="btn sm ghost danger" onclick="spoilPiece('${p.id}','${x.id}')">เสีย</button></div>` : ''}</td></tr>`; }).join('')}
     </tbody></table></div>` : '<p class="small muted" style="margin:0">ยังไม่มีปลาที่ชั่งรายตัว · รับเข้าแบบ "ชั่งรายตัว" ถ้าต้องการให้ลูกค้าเลือกตัวได้</p>'}</div>`;
 }
@@ -2958,6 +3040,7 @@ function render() {
     case 'print': html = vPrint(q); break;
     case 'yield': html = vYield(); break;
     case 'stock': html = parts[1] ? vStockProduct(parts[1]) : vStock(); break;
+    case 'stockcount': html = vStockCount(); break;
     case 'cost': html = vCost(); break;
     case 'products': html = vProducts(q); break;
     case 'customers': html = vCustomers(q); break;
@@ -3017,10 +3100,63 @@ function boot() {
       ? Backend.on('admins', v => { ADMINS = v || {}; ADMINS_ERR = ''; if (READY && location.hash.startsWith('#/settings')) render(); }, e => { ADMINS_ERR = e.code || e.message || 'permission_denied'; if (READY) render(); })
       : Backend.on('admins/' + emailKey(email), v => { if (!v) { AUTHERR = 'สิทธิ์การเข้าใช้งานของคุณถูกยกเลิกแล้ว'; logout(); } }, () => logout());
     const stopCat = Backend.on('public/catalog', v => { SERVER_CAT = v || null; scheduleHeal(); }, () => {});
+    const stopReq = Backend.on('public/requests', onRequests, e => { REQ_ERR = e.code || e.message || 'permission_denied'; });
     const stopMain = Backend.listen(onRemote, e => { AUTHSTATE = 'signedout'; AUTHERR = 'อ่านข้อมูลไม่ได้ (' + (e.code || e.message) + ') ตรวจสอบ Security Rules'; USER = null; render(); });
-    STOP = () => { stopMain(); stopCat(); SERVER_CAT = undefined; clearTimeout(HEAL_T); };
+    STOP = () => { stopMain(); stopCat(); stopReq(); SERVER_CAT = undefined; clearTimeout(HEAL_T); };
   });
 }
+/* =========================================================
+   คำสั่งซื้อจากเมนูลูกค้า (public/requests) → สร้างออเดอร์อัตโนมัติ
+   ลูกค้ากดสั่ง + ได้ QR ทันที · หลังบ้านเครื่องไหนเปิดอยู่จะรับเข้าเอง (จองสต็อก · รอชำระ) · ไม่โอนภายในวัน = ยกเลิกเอง
+   ========================================================= */
+const ME_ID = randToken(10); let REQS = {}, REQ_BUSY = false, REQ_ERR = '';
+const digits = s => String(s || '').replace(/\D/g, '');
+function onRequests(v) { REQS = v || {}; REQ_ERR = ''; processRequests(); }
+async function processRequests() {
+  if (REQ_BUSY || !READY || STALE || !USER) return; REQ_BUSY = true;
+  try { for (const [rid, r] of Object.entries(REQS)) { if (!/^R[A-Za-z0-9]{16,}$/.test(rid) || !r || typeof r !== 'object') continue; await importRequest(rid, r); } }
+  catch (e) { console.error('import request', e); }
+  REQ_BUSY = false;
+}
+async function importRequest(rid, r) {
+  const done = DB.orders.concat(DB.trash_orders).find(o => o.request_id === rid);
+  if (done) { await Backend.update({['public/requests/' + rid]:null, ['public/holds/' + rid]:null}).catch(() => {}); return; }
+  try { await Backend.tx('public/requests/' + rid + '/claim', cur => cur && cur.by !== ME_ID && Date.now() - (+cur.at || 0) < 120000 ? undefined : {by:ME_ID, at:Date.now()}); }   // กันหลายเครื่องรับซ้ำ
+  catch (e) { return; }
+  const c = r.customer || {}, name = String(c.name || '').trim().slice(0, 100), phone = String(c.phone || '').trim().slice(0, 20), addr = String(c.address || '').trim().slice(0, 400);
+  const now = new Date().toISOString(); let cust = DB.customers.find(x => digits(x.phone) && digits(x.phone) === digits(phone));
+  if (cust) { if (addr && cust.address !== addr) cust.address = addr; cust.updated_at = now; }
+  else { cust = {id:uid('C'), name:name || 'ลูกค้าเมนู', phone, line_contact:'', address:addr, customer_type:'New', notes:'สร้างจากเมนูออนไลน์', created_at:now, updated_at:now}; DB.customers.push(cust); }
+  const bySlug = s => DB.products.find(p => slugOf(p) === s), lines = [], miss = [];
+  Object.values(r.items || {}).forEach(it => { const p = bySlug(String(it.slug || '')); if (!p) return miss.push(it.name || it.slug);
+    const m = methodOf(p, String(it.method_id || '')) || (it.kind === 'piece' ? methodsOf(p).find(x => x.type === 'PIECE_ACTUAL_WEIGHT') : null); if (!m) return miss.push(p.name);
+    if (it.kind === 'pack') lines.push({...newLine(), product_id:p.id, method_id:m.id, size_id:String(it.pack_id || ''), packs:Math.max(1, Math.round(+it.packs || 1))});
+    else if (it.kind === 'piece') { const ex = lines.find(l => l.product_id === p.id && l.method_id === m.id && l.pmode === 'pick'); const k = String(it.piece_k || '');
+      if (ex) ex.piece_ids.push(k); else lines.push({...newLine(), product_id:p.id, method_id:m.id, pmode:'pick', piece_ids:[k]}); }
+    else if (it.kind === 'kg') lines.push({...newLine(), product_id:p.id, method_id:m.id, size_id:String(it.size_id || ''), kg:Math.max(0, +it.kg || 0), pmode:'count'});
+    else miss.push(p.name); });
+  const ok = lines.filter(l => { const lc = lineCalc(l); return lc && (lc.g > 0 || (lc.pick && l.piece_ids.length)); });
+  if (!ok.length) { await Backend.update({['public/requests/' + rid + '/error']:'ไม่พบสินค้าในคำสั่งซื้อ'}).catch(() => {}); return; }
+  const draft = {...newDraft(), customer_id:cust.id, items:ok, shipping_fee:+r.shipping_fee >= 0 ? +r.shipping_fee : DB.settings.shipping.fee};
+  const bad = Object.values(stockNeedCheck(draft)).filter(x => !x.ok).map(x => `${x.p.name} ${x.txt}`);
+  let num; try { num = await allocOrderNumber(); } catch (e) { return; }
+  const o = calcOrder({id:uid('O'), order_number:num, public_token:/^[A-Za-z0-9]{20,}$/.test(r.token || '') ? r.token : randToken(), request_id:rid, source:'menu', created_by:'เมนูออนไลน์', channel:'LINE', stock_sig:'new',
+    customer_id:cust.id, order_date:today(), boxes:1, status:'waiting', payment_status:'unpaid', items:itemsFromLines(ok), shipping_fee:draft.shipping_fee, discount:0, packaging_cost:draft.packaging_cost, other_cost:draft.other_cost,
+    notes:[String(r.note || '').slice(0, 300), miss.length ? '⚠ ไม่พบสินค้า: ' + miss.join(', ') : '', bad.length ? '⚠ สต็อกไม่พอตอนรับออเดอร์: ' + bad.join(' · ') : ''].filter(Boolean).join('\n'), created_at:now, updated_at:now});
+  if (Math.abs((+r.total || 0) - o.total) >= 1) o.notes = (o.notes ? o.notes + '\n' : '') + `⚠ ยอดที่ลูกค้าเห็นในเมนู ${baht(+r.total || 0)} · ยอดในระบบ ${baht(o.total)}`;
+  DB.orders.push(o); await save();
+  await Backend.update({['public/requests/' + rid]:null, ['public/holds/' + rid]:null}).catch(() => {});
+  toast(`🛒 ออเดอร์ใหม่จากเมนู ${num} · ${cust.name} · ${baht(o.total)}${bad.length || miss.length ? ' · ⚠ ตรวจสอบหมายเหตุ' : ''}`);
+  if (!$('#ov') && !/^#\/order\/(new|.+\/edit)/.test(location.hash)) render();
+}
+/* ไม่โอนภายในวันที่สั่ง → ยกเลิกอัตโนมัติ (คืนสต็อก) · เฉพาะออเดอร์จากเมนู */
+function expireMenuOrders() {
+  if (!READY || STALE || !USER) return; let n = 0;
+  DB.orders.forEach(o => { if (o.source === 'menu' && o.status === 'waiting' && o.payment_status !== 'paid' && o.order_date < today()) {
+    o.status = 'cancelled'; o.notes = (o.notes ? o.notes + '\n' : '') + 'ยกเลิกอัตโนมัติ: ไม่ได้ชำระเงินภายในวันที่สั่ง'; o.updated_at = new Date().toISOString(); n++; } });
+  if (n) { save(); toast(`ยกเลิกออเดอร์จากเมนูที่ไม่ได้ชำระ ${n} ออเดอร์ (คืนสต็อกแล้ว)`); }
+}
+setInterval(() => { expireMenuOrders(); processRequests(); }, 5 * 60000);
 boot();
 </script>
 
