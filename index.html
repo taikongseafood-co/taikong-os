@@ -794,7 +794,7 @@ function exportCSV(name, rows) {
 /* ---------- Navigation ---------- */
 const NAV = [
   ['dashboard','🏠','Dashboard'], ['orders','🧾','Orders'], ['yield','⚖️','Yield / Profit'], ['cost','💸','Monthly Cost'],
-  ['products','🦐','Products'], ['stock','📦','Stock'], ['quick','💬','รับของด่วน'], ['customers','👥','Customers'], ['tracking','🚚','Tracking Inbox'], ['reports','📊','Reports'], ['settings','⚙️','Settings'],
+  ['products','🦐','Products'], ['stock','📦','Stock'], ['quick','💬','รับของด่วน'], ['daily','📣','อัปเดตลูกค้า'], ['customers','👥','Customers'], ['tracking','🚚','Tracking Inbox'], ['reports','📊','Reports'], ['settings','⚙️','Settings'],
 ];
 function route() {
   const h = location.hash.replace(/^#\/?/, '') || 'dashboard';
@@ -3109,8 +3109,102 @@ function qkSaveAll() {
     mv({type:'RECEIVE', product_id:p.id, lot_id:lot.id, grams:c.g, pcs, packs:c.pk ? c.n : 0, reason:`รับเข้า ${lot.lot_code}${c.pk ? ' · 📦 ' + c.pk.name + ' ' + c.n + ' แพ็ค' : ''}${lot.grade ? ' · ' + lot.grade : ''}${sup ? ' · ' + sup : ''}`});
     if (QK.addCost && c.total > 0) DB.costs.push({id:uid('K'), date, category:p.category, description:`รับ${p.name}${c.pk ? ' ' + c.pk.name + ' ' + c.n + ' แพ็ค' : ''}${lot.grade ? ' ' + lot.grade : ''} ${fmtW(c.g)} (${lot.lot_code})${sup ? ' — ' + sup : ''}`, amount:c.total, paid:0, notes:'จากรับของด่วน', lot_id:lot.id});
     if (QK.updCost && c.total > 0) { if (c.pk) methodsOf(p).forEach(m => packsOf(m).forEach(s => { if (s.id === c.pk.id) s.cost = Math.round(c.total / c.n * 100) / 100; })); else p.cost_per_unit = Math.round(c.perkg * 100) / 100; } });
-  QK.text = ''; QK.rows = []; qkSave(); save(); toast(`รับเข้าแล้ว ${list.length} รายการ · ${codes[0]}${codes.length > 1 ? ' – ' + codes[codes.length - 1] : ''}`); go('#/stock');
+  QK.text = ''; QK.rows = []; qkSave(); save(); toast(`รับเข้าแล้ว ${list.length} รายการ · ${codes[0]}${codes.length > 1 ? ' – ' + codes[codes.length - 1] : ''}`); DL.scope = 'today'; DL.text = null; go('#/daily');
 }
+/* =========================================================
+   📣 อัปเดตลูกค้าประจำวัน: ข้อความ + รูปการ์ดสินค้า จากสต็อกจริง → คัดลอก/แชร์ไป OpenChat
+   ========================================================= */
+let DL = {scope:'today', text:null, imgs:[]};
+const thDay = d => new Date(d + 'T00:00:00').toLocaleDateString('th-TH', {day:'numeric', month:'short'});
+function dlItems(scope) {
+  const t = today(), fresh = new Set(DB.stock_lots.filter(l => l.received_at === t).map(l => l.product_id));
+  return DB.products.filter(p => p.active !== false && p.show_on_catalog !== false).map((p, i) => ({p, c:catalogProduct(p, i), fresh:fresh.has(p.id)}))
+    .filter(x => x.c && x.c.status !== 'soldout' && (scope === 'all' || x.fresh))
+    .map(x => { const lines = []; let low = x.c.status === 'low';
+      Object.values(x.c.methods || {}).forEach(m => {
+        if (m.type === 'PACK') (m.packs || []).filter(k => k.status !== 'soldout').forEach(k => lines.push({t:`📦 ${k.name}`, pr:`฿${n2(k.price)}/แพ็ค`, low:k.status === 'low'}));
+        else if ((m.sizes || []).length) m.sizes.filter(s => s.status !== 'soldout').forEach(s => lines.push({t:s.grade, pr:`฿${n2(s.price)}/kg`, low:s.status === 'low'}));
+        else if (m.status !== 'soldout' && !(m.type === 'WEIGHT' && Object.values(x.c.methods || {}).some(z => (z.sizes || []).length))) lines.push({t:m.type === 'PIECE_ACTUAL_WEIGHT' ? '🐟 ขายเป็นตัว' : m.name, pr:`฿${n2(m.price)}/kg`, low:m.status === 'low'}); });
+      return {...x, lines, low}; }).filter(x => x.lines.length)
+    .sort((a, b) => (b.fresh - a.fresh) || a.p.name.localeCompare(b.p.name));
+}
+function dlText(items, scope) {
+  const s = DB.settings, fee = +s.shipping.fee || 0;
+  const head = scope === 'today' ? `🦑 ของเข้าใหม่วันนี้ · ${thDay(today())}` : `🦑 อัปเดตสินค้า · ${thDay(today())}`;
+  const body = items.map(x => `${x.fresh && scope === 'all' ? '✨ ' : '• '}${x.p.name}${x.lines.length === 1 ? ` — ${x.lines[0].t !== x.p.name && !/^(ตามน้ำหนัก|ขายตามน้ำหนัก)$/.test(x.lines[0].t) ? x.lines[0].t + ' ' : ''}${x.lines[0].pr}${x.lines[0].low ? ' (เหลือน้อย)' : ''}`
+    : '\n' + x.lines.map(l => `   - ${l.t} ${l.pr}${l.low ? ' (เหลือน้อย)' : ''}`).join('\n')}`).join('\n');
+  return `${head}\n\n${body || '(ยังไม่มีสินค้า)'}\n\n🛒 สั่งได้เลย เลือกสินค้า + โอนในเมนู 👉 ${menuUrl()}${fee ? `\n🚚 ส่งทั่วประเทศ ค่าส่ง ${fee.toLocaleString('th-TH')} บาท` : ''}${s.store.line ? `\n💬 สอบถาม LINE ${s.store.line}` : ''}`;
+}
+async function dlImages(items, scope) {
+  const s = DB.settings, F1 = "'IBM Plex Sans Thai','IBM Plex Sans',sans-serif", PER = 7, pages = [];
+  try { await Promise.all(['400', '600', '700'].map(w => document.fonts.load(`${w} 30px 'IBM Plex Sans Thai'`))); } catch (e) {}
+  const logo = s.store.logo ? await loadImg(s.store.logo).catch(() => null) : null;
+  const thumbs = await Promise.all(items.map(async x => { if (!/^rtdb:/.test(x.p.image_url || '')) return null; try { const t = await Backend.get('public/catalog_images/' + slugOf(x.p) + '/thumb'); return t ? await loadImg(t) : null; } catch (e) { return null; } }));
+  const qr = await qrCanvas(menuUrl()).catch(() => null);
+  for (let i = 0; i < Math.max(1, items.length); i += PER) pages.push(items.slice(i, i + PER).map((x, k) => ({...x, img:thumbs[i + k]})));
+  return pages.map((pg, pi) => {
+    const W = 1080, P = 56, rowH = r => Math.max(150, 104 + 40 * Math.min(6, r.lines.length));
+    const H = 300 + pg.reduce((t, r) => t + rowH(r) + 24, 0) + 330;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d');
+    const T = (t, X, Y, f, c = '#0f1b33', al = 'left') => { x.font = f; x.fillStyle = c; x.textAlign = al; x.fillText(t, X, Y); x.textAlign = 'left'; };
+    const fit = (t, f, max) => { x.font = f; while (t.length > 1 && x.measureText(t).width > max) t = t.slice(0, -2) + '…'; return t; };
+    x.fillStyle = '#eef3fb'; x.fillRect(0, 0, W, H);
+    const g = x.createLinearGradient(0, 0, W, 260); g.addColorStop(0, '#0f2147'); g.addColorStop(1, '#1d3d7a'); x.fillStyle = g; x.fillRect(0, 0, W, 260);
+    if (logo) { x.save(); rr(0, x, P, 52, 120, 120, 26); x.clip(); x.drawImage(logo, P, 52, 120, 120); x.restore(); }
+    const hx = logo ? P + 148 : P;
+    T(s.store.name_en || s.store.name || '', hx, 92, `700 34px ${F1}`, '#cfe0ff');
+    T(scope === 'today' ? 'ของเข้าใหม่วันนี้' : 'อัปเดตสินค้าวันนี้', hx, 150, `700 58px ${F1}`, '#fff');
+    T(new Date().toLocaleDateString('th-TH', {weekday:'long', day:'numeric', month:'long', year:'numeric'}) + (pages.length > 1 ? `  ·  ${pi + 1}/${pages.length}` : ''), hx, 200, `400 28px ${F1}`, '#cfe0ff');
+    let y = 300;
+    pg.forEach(r => { const h2 = rowH(r); x.fillStyle = '#fff'; rr(0, x, P, y, W - P * 2, h2, 28); x.fill();
+      const ix = P + 24, iy = y + 24, is = 102;
+      if (r.img) { x.save(); rr(0, x, ix, iy, is, is, 20); x.clip(); const sc = Math.max(is / r.img.width, is / r.img.height); x.drawImage(r.img, ix + (is - r.img.width * sc) / 2, iy + (is - r.img.height * sc) / 2, r.img.width * sc, r.img.height * sc); x.restore(); }
+      else { x.fillStyle = '#e3ecfb'; rr(0, x, ix, iy, is, is, 20); x.fill(); T(/หมึก/.test(r.p.name) ? '🦑' : /กุ้ง/.test(r.p.name) ? '🦐' : /ปู/.test(r.p.name) ? '🦀' : '🐟', ix + is / 2, iy + 70, `400 54px ${F1}`, '#000', 'center'); }
+      const tx = ix + is + 26, tw = W - P - 28 - tx;
+      let cx = tx; if (r.fresh && scope === 'all') { x.font = `700 22px ${F1}`; const w = x.measureText('ใหม่').width + 24; x.fillStyle = '#16a34a'; rr(0, x, tx, y + 30, w, 34, 17); x.fill(); T('ใหม่', tx + 12, y + 55, `700 22px ${F1}`, '#fff'); cx = tx + w + 12; }
+      T(fit(r.p.name, `700 40px ${F1}`, tw - (cx - tx) - 150), cx, y + 62, `700 40px ${F1}`);
+      if (r.low) { x.font = `600 22px ${F1}`; const w = x.measureText('เหลือน้อย').width + 26; x.fillStyle = '#fff3e0'; rr(0, x, W - P - 28 - w, y + 32, w, 36, 18); x.fill(); T('เหลือน้อย', W - P - 28 - w / 2, y + 58, `600 22px ${F1}`, '#c2410c', 'center'); }
+      r.lines.slice(0, 6).forEach((l, k) => { const ly = y + 108 + k * 40; T(fit(l.t, `400 28px ${F1}`, tw - 230), tx, ly, `400 28px ${F1}`, '#4a5876'); T(l.pr, W - P - 28, ly, `700 30px ${F1}`, '#1d4ed8', 'right'); });
+      y += h2 + 24; });
+    y += 10; x.fillStyle = '#fff'; rr(0, x, P, y, W - P * 2, 280, 28); x.fill();
+    if (qr) x.drawImage(qr, W - P - 24 - 232, y + 24, 232, 232);
+    T('สั่งได้เลย ในเมนูออนไลน์', P + 32, y + 78, `700 40px ${F1}`);
+    T('เลือกสินค้า → กรอกที่อยู่ → สแกนโอน', P + 32, y + 128, `400 28px ${F1}`, '#4a5876');
+    const fee = +s.shipping.fee || 0; T(fee ? `🚚 ส่งทั่วประเทศ ค่าส่ง ${fee.toLocaleString('th-TH')} บาท` : '🚚 จัดส่งทั่วประเทศ', P + 32, y + 178, `600 28px ${F1}`, '#0f1b33');
+    if (s.store.line) T(`💬 LINE ${s.store.line}`, P + 32, y + 226, `600 28px ${F1}`, '#16a34a');
+    return cv;
+  });
+}
+function vDaily() {
+  const items = dlItems(DL.scope); if (DL.text == null) DL.text = dlText(items, DL.scope);
+  setTimeout(dlRenderImgs, 0);
+  const body = `<div class="stack" style="max-width:980px">
+    <div class="seg"><button class="${DL.scope === 'today' ? 'on' : ''}" onclick="DL.scope='today';DL.text=null;render()">ของเข้าใหม่วันนี้</button><button class="${DL.scope === 'all' ? 'on' : ''}" onclick="DL.scope='all';DL.text=null;render()">ทุกอย่างที่มีขาย</button></div>
+    ${!items.length ? `<div class="note">${DL.scope === 'today' ? 'วันนี้ยังไม่มีของเข้าที่แสดงในเมนู · รับของที่ 💬 รับของด่วน หรือเลือก "ทุกอย่างที่มีขาย"' : 'ยังไม่มีสินค้าที่มีขาย'}</div>` : ''}
+    <div class="grid g2" style="align-items:start">
+      <div class="card"><div class="hd"><h3>ข้อความ</h3><div class="grow"></div><button class="btn sm ghost" onclick="DL.text=null;render()">สร้างใหม่</button></div>
+        <textarea id="dltext" class="in" style="min-height:360px;font-size:15px;line-height:1.6" oninput="DL.text=this.value">${esc(DL.text)}</textarea>
+        <div class="row" style="margin-top:10px"><button class="btn pri" onclick="dlCopy()">📋 คัดลอกข้อความ</button><span class="small muted">แก้ข้อความได้ก่อนคัดลอก</span></div></div>
+      <div class="card"><div class="hd"><h3>รูปการ์ดสินค้า</h3><span id="dlcount" class="small muted"></span></div>
+        <div id="dlimgs" class="stack" style="gap:10px"><div class="small muted">กำลังสร้างรูป…</div></div>
+        <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn pri" onclick="dlShare()">📤 แชร์รูป + ข้อความ</button><button class="btn" onclick="dlDownload()">⬇ บันทึกรูป</button></div>
+        <p class="small muted" style="margin:8px 0 0">มือถือ: กด "แชร์" แล้วเลือก LINE → OpenChat ของร้าน · คอม: บันทึกรูป แล้วลากไปวางในแชต</p></div></div></div>`;
+  return shell('daily', '📣 อัปเดตลูกค้าประจำวัน', 'ข้อความ + รูปสินค้าจากสต็อกจริง สำหรับโพสต์ใน OpenChat / โซเชียล', '', body);
+}
+async function dlRenderImgs() {
+  const box = $('#dlimgs'); if (!box) return; const items = dlItems(DL.scope); if (!items.length) { box.innerHTML = ''; DL.imgs = []; return; }
+  const cvs = await dlImages(items, DL.scope); DL.imgs = await Promise.all(cvs.map(cv => new Promise(r => cv.toBlob(r, 'image/jpeg', .92))));
+  if (!$('#dlimgs')) return; $('#dlimgs').innerHTML = cvs.map((cv, i) => `<img src="${cv.toDataURL('image/jpeg', .9)}" alt="การ์ดสินค้า ${i + 1}" style="width:100%;border-radius:12px;border:1px solid var(--line)">`).join('');
+  const c = $('#dlcount'); if (c) c.textContent = cvs.length > 1 ? `${cvs.length} รูป` : '';
+}
+async function dlCopy() { const t = ($('#dltext') || {}).value || DL.text; try { await navigator.clipboard.writeText(t); toast('คัดลอกข้อความแล้ว ไปวางใน OpenChat ได้เลย'); } catch (e) { const el = $('#dltext'); el.select(); document.execCommand('copy'); toast('คัดลอกแล้ว'); } }
+const dlFiles = () => DL.imgs.map((b, i) => new File([b], `update-${today()}${DL.imgs.length > 1 ? '-' + (i + 1) : ''}.jpg`, {type:'image/jpeg'}));
+async function dlShare() {
+  const files = dlFiles(), text = ($('#dltext') || {}).value || DL.text;
+  if (navigator.canShare && files.length && navigator.canShare({files})) { try { await navigator.clipboard.writeText(text).catch(() => {}); await navigator.share({files, text}); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  dlDownload(); dlCopy();
+}
+function dlDownload() { dlFiles().forEach(f => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }); }
 function spoilPiece(pid, id) {
   const pc = pieceStates(pid).find(x => x.id === id); if (!pc || pc.state !== 'available') return toast('ทำได้เฉพาะตัวที่ยังว่าง');
   confirmModal(`บันทึกปลาตัว <b>${fmtW(pc.g)}</b> (${pc.lot_code}) ว่า <b>เสีย / คัดทิ้ง</b>?`, 'บันทึกว่าเสีย', () => {
@@ -3147,6 +3241,7 @@ function render() {
     case 'stock': html = parts[1] ? vStockProduct(parts[1]) : vStock(); break;
     case 'stockcount': html = vStockCount(); break;
     case 'quick': html = vQuick(); break;
+    case 'daily': html = vDaily(); break;
     case 'cost': html = vCost(); break;
     case 'products': html = vProducts(q); break;
     case 'customers': html = vCustomers(q); break;
