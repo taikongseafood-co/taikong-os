@@ -3131,7 +3131,8 @@ function qkSaveAll() {
 /* =========================================================
    📣 อัปเดตลูกค้าประจำวัน: ข้อความ + รูปการ์ดสินค้า จากสต็อกจริง → คัดลอก/แชร์ไป OpenChat
    ========================================================= */
-let DL = {scope:'today', text:null, imgs:[]};
+let DL = {scope:'today', text:null, imgs:[], dest:(() => { try { return localStorage.getItem('tk_dl_dest') || 'openchat'; } catch (e) { return 'openchat'; } })()};
+function dlDest(d) { DL.dest = d; DL.text = null; try { localStorage.setItem('tk_dl_dest', d); } catch (e) {} render(); }
 const thDay = d => new Date(d + 'T00:00:00').toLocaleDateString('th-TH', {day:'numeric', month:'short'});
 function dlItems(scope) {
   const t = today(), fresh = new Set(DB.stock_lots.filter(l => l.received_at === t).map(l => l.product_id));
@@ -3156,7 +3157,7 @@ function dlText(items, scope) {
     : '\n' + x.lines.map(l => `   - ${l.t} ${l.pr}${l.low ? ' (เหลือน้อย)' : ''}`).join('\n')}`;
   const groups = []; items.forEach(x => { const c = dlCat(x.p), g = groups.find(z => z.c === c); if (g) g.items.push(x); else groups.push({c, items:[x]}); });
   const body = groups.map(g => `${dlEmoji(g.c)} ${g.c}\n${g.items.map(one).join('\n')}`).join('\n\n');
-  return `${head}\n\n${body || '(ยังไม่มีสินค้า)'}\n\n━━━━━━━━━━\n🛒 สั่งได้เลย เลือกสินค้า + โอนในเมนู 👉 ${menuUrl()}${fee ? `\n🚚 ส่งทั่วประเทศ ค่าส่ง ${fee.toLocaleString('th-TH')} บาท` : ''}${s.store.line ? `\n💬 สอบถาม LINE ${s.store.line}` : ''}`;
+  return `${head}\n\n${body || '(ยังไม่มีสินค้า)'}\n\n━━━━━━━━━━\n${DL.dest === 'oa' ? '🛒 สั่งซื้อ: กดเมนูด้านล่างของแชทนี้ได้เลย' : `🛒 สั่งซื้อ: ${s.store.line ? `ทัก LINE ${s.store.line} แล้ว` : ''}กดเมนูด้านล่างในแชท`}\n✅ เลือกสินค้า ใส่ตะกร้า ชำระเงินได้ทันที${fee ? `\n🚚 ส่งทั่วประเทศ ค่าส่ง ${fee.toLocaleString('th-TH')} บาท` : ''}`;
 }
 async function dlImages(items, scope) {
   const s = DB.settings, F1 = "'IBM Plex Sans Thai','IBM Plex Sans',sans-serif", PER = 7, pages = [];
@@ -3205,6 +3206,7 @@ function vDaily() {
   setTimeout(dlRenderImgs, 0);
   const body = `<div class="stack" style="max-width:980px">
     <div class="seg"><button class="${DL.scope === 'today' ? 'on' : ''}" onclick="DL.scope='today';DL.picked=true;DL.auto=false;DL.text=null;render()">ของเข้าใหม่วันนี้</button><button class="${DL.scope === 'all' ? 'on' : ''}" onclick="DL.scope='all';DL.picked=true;DL.auto=false;DL.text=null;render()">ทุกอย่างที่มีขาย</button></div>
+    <div class="row" style="gap:10px;align-items:center"><span class="small muted">โพสต์ที่:</span><div class="seg"><button class="${DL.dest !== 'oa' ? 'on' : ''}" onclick="dlDest('openchat')">💬 OpenChat</button><button class="${DL.dest === 'oa' ? 'on' : ''}" onclick="dlDest('oa')">📢 LINE OA บรอดแคสต์</button></div></div>
     ${DL.auto ? `<div class="note">วันนี้ยังไม่มีของเข้าใหม่ · แสดง <b>ทุกอย่างที่มีขาย</b> ให้แทน ใช้โพสต์อัปเดตได้ตามปกติ</div>` : ''}
     ${!items.length ? `<div class="note">${DL.scope === 'today' ? 'วันนี้ยังไม่มีของเข้าที่แสดงในเมนู · รับของที่ 💬 รับของด่วน หรือเลือก "ทุกอย่างที่มีขาย"' : 'ยังไม่มีสินค้าที่มีขาย'}</div>` : ''}
     <div class="grid g2" style="align-items:start">
@@ -3215,7 +3217,7 @@ function vDaily() {
         <div id="dlimgs" class="stack" style="gap:10px"><div class="small muted">กำลังสร้างรูป…</div></div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn pri" onclick="dlShare()">📤 แชร์รูป + ข้อความ</button><button class="btn" onclick="dlDownload()">⬇ บันทึกรูป</button></div>
         <p class="small muted" style="margin:8px 0 0">มือถือ: กด "แชร์" แล้วเลือก LINE → OpenChat ของร้าน · คอม: บันทึกรูป แล้วลากไปวางในแชต</p></div></div></div>`;
-  return shell('daily', '📣 อัปเดตลูกค้าประจำวัน', 'ข้อความ + รูปสินค้าจากสต็อกจริง สำหรับโพสต์ใน OpenChat / โซเชียล', '', body);
+  return shell('daily', '📣 อัปเดตลูกค้าประจำวัน', 'ข้อความ + รูปสินค้าจากสต็อกจริง สำหรับโพสต์ใน OpenChat / บรอดแคสต์ LINE OA', '', body);
 }
 async function dlRenderImgs() {
   const box = $('#dlimgs'); if (!box) return; const items = dlItems(DL.scope); if (!items.length) { box.innerHTML = ''; DL.imgs = []; return; }
