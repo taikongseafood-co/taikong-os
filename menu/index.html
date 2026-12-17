@@ -111,7 +111,8 @@ h2.sec .more{margin-left:auto;font-size:13.5px;color:var(--blue);font-weight:500
 .upd{font-size:12.5px;color:var(--ink-3);margin:-4px 0 10px}
 .price{font-size:24px;font-weight:700;color:var(--blue)} .price small{font-size:14px;color:var(--ink-3);font-weight:400}
 .avgw{color:var(--ink-2);font-size:14px;margin-top:2px}
-.ctas{display:none}
+.ctas{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+@media (max-width:899px){.dimg{aspect-ratio:4/3;max-height:42vh}}
 .pieces{display:flex;flex-direction:column;gap:8px}
 .pc-row{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-2)}
 .pc-row .w{font-weight:700;min-width:70px}.pc-row .pp{font-weight:700;color:var(--blue);flex:1}
@@ -502,7 +503,9 @@ function vHome() {
   const hero = m.hero_image && /^[\w./-]+$/.test(m.hero_image) ? `<img class="bgimg" src="../${esc(m.hero_image.replace(/^\.?\//, ''))}" alt="" onerror="this.remove()">` : '';
   return `${topbar(false)}<main class="wrap">
     <section class="hero">${hero}<svg class="waves" viewBox="0 0 400 80" preserveAspectRatio="none" width="100%" height="80" aria-hidden="true"><path d="M0 40 Q50 10 100 40 T200 40 T300 40 T400 40 V80 H0Z" fill="#1668E3"/><path d="M0 55 Q50 30 100 55 T200 55 T300 55 T400 55 V80 H0Z" fill="#4C8FF5" opacity=".6"/></svg>
-      <div class="txt"><h1>${esc(m.tagline || 'ของทะเลสด คัดเกรด แช่แข็งพร้อมส่ง')}</h1><p>เลือกดูสินค้าและราคา แล้วทักสั่งซื้อทาง LINE ได้เลย</p>${lineUrl('') ? `<a class="linebtn" href="${esc(lineUrl('สวัสดีค่ะ สนใจสั่งของทะเล'))}" target="_blank" rel="noopener">💬 สั่งซื้อ / สอบถามผ่าน LINE</a>` : ''}</div></section>
+      <div class="txt"><h1>${esc(m.tagline || 'ของทะเลสด คัดเกรด แช่แข็งพร้อมส่ง')}</h1><p>เลือกสินค้า ใส่ตะกร้า สั่งซื้อและโอนเงินได้เองทันที<br>🚚 ส่งทั่วประเทศ</p>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:14px"><a class="cartbar" href="?c=all" data-nav style="width:auto;margin:0;padding:12px 22px;font-size:16px;justify-content:center">🛒 เลือกสินค้าเลย</a>
+        ${lineUrl('') ? `<a href="${esc(lineUrl('สวัสดีค่ะ สอบถามข้อมูลเพิ่มเติม'))}" target="_blank" rel="noopener" style="color:#cfe0ff;font-size:14px;text-decoration:underline;text-underline-offset:3px">มีคำถามเพิ่มเติม? ทัก LINE</a>` : ''}</div></div></section>
     ${chips('')}
     ${fresh.length ? `<h2 class="sec">🌊 ของทะเลวันนี้<a class="more" href="?c=all" data-nav>ดูทั้งหมด ›</a></h2><div class="upd">สินค้าที่พร้อมส่งจากสต็อกล่าสุด${updatedText() ? ' · ' + updatedText() : ''}</div><div class="hscroll">${fresh.map(card).join('')}</div>` : ''}
     ${feat.length ? `<h2 class="sec">⭐ สินค้าแนะนำ</h2><div class="hscroll">${feat.map(card).join('')}</div>` : ''}
@@ -529,13 +532,14 @@ function vDetail(slug) {
   setTimeout(async () => { if (!p.image_v) return; const el = $('#dimg'); const th = await getImg(p.slug, 'thumb', p.image_v); if (th && el && !el.dataset.full) el.insertAdjacentHTML('beforeend', `<img class="lq" src="${th}" alt="">`);
     const lg = await getImg(p.slug, 'large', p.image_v); if (lg && el) { el.dataset.full = 1; el.innerHTML = `<img src="${lg}" alt="${esc(p.name)}">`; } }, 0);
   const ask = lineUrl(MSG_ORDER(p));
-  const ctas = CART.length ? `${cartBar()}<div class="minirow">${ask ? `<a class="wsbtn" href="${esc(ask)}" target="_blank" rel="noopener">💬 สอบถาม LINE</a>` : ''}${wsBtn(p)}</div>` : `${lineBtn(MSG_ORDER(p), 'lg')}${wsBtn(p)}`;
+  const askRow = `<div class="minirow">${ask ? `<a class="wsbtn" href="${esc(ask)}" target="_blank" rel="noopener">💬 สอบถาม LINE</a>` : ''}${wsBtn(p)}</div>`;
+  const ctas = p.status === 'soldout' ? `${lineBtn(MSG_ORDER(p), 'lg')}${wsBtn(p)}` : askRow;   // ปุ่ม LINE/ราคาส่ง อยู่ท้ายหน้า ไม่บังวิธีขาย
   return `${topbar(true)}<main class="wrap d">
     <div class="dimg" id="dimg">${CAT_EMOJI[p.category] || '🐟'}</div>
     <div>
       <h1>${esc(p.name)}</h1>${p.size ? `<div class="sz">${esc(p.size)}</div>` : ''}${gradeHtml(p) ? `<div class="sz">${gradeHtml(p)}</div>` : ''}
       <span class="pill ${esc(p.status)}">${ST[p.status] || ''}</span>
-      <div class="box"><h3>วิธีขาย · ราคาปลีก</h3><div class="pieces">${(methods(p).length ? methods(p) : [{name:'ราคาปลีก', type:'WEIGHT', price:p.retail_price}]).map(mm => { const ss = Object.values(mm.sizes || {});
+      <div class="box" id="buybox" style="scroll-margin-top:90px"><h3>วิธีขาย · ราคาปลีก</h3><div class="pieces">${(methods(p).length ? methods(p) : [{name:'ราคาปลีก', type:'WEIGHT', price:p.retail_price}]).map(mm => { const ss = Object.values(mm.sizes || {});
         if (mm.type === 'PACK') return `<div class="small" style="color:var(--ink-2);font-weight:600;margin-top:4px">${MT.PACK}${mm.name && mm.name !== 'ขายเป็นแพ็ค' ? ' · ' + esc(mm.name) : ''}</div>${packsOfM(mm).map(k => `<div class="pc-row" style="flex-wrap:wrap"><span style="flex:1;min-width:130px"><b>${esc(k.name)}</b><div class="small" style="color:var(--ink-3)">${k.g ? fmtG(k.g) + ' / แพ็ค' : ''}</div><div class="small"><span class="pill ${esc(k.status)}" style="margin:2px 0 0;font-size:11.5px;padding:1px 8px">${ST[k.status] || ''}</span>${k.status !== 'soldout' ? leftHtml(k.avail, 'แพ็ค') : ''}</div></span><span class="pp num" style="flex:none">${baht(k.price)}<small style="color:var(--ink-3);font-weight:400"> / แพ็ค</small></span>${k.status !== 'soldout' ? `<button class="addbtn" onclick="openSheet('${esc(p.slug)}','${esc(mid(mm, methods(p).indexOf(mm)))}','${esc(k.id || '')}')">เลือกสินค้า</button>` : ''}</div>`).join('')}`;
         if (ss.length) return `<div class="small" style="color:var(--ink-2);font-weight:600;margin-top:4px">${MT[mm.type] || ''} ${mm.name && mm.name !== 'ตามไซซ์' ? '· ' + esc(mm.name) : ''}</div>${ss.map(s => { const u = lineUrl(MSG_SIZE(p, mm, s));
           return `<div class="pc-row" style="flex-wrap:wrap"><span style="flex:1;min-width:130px"><b>${esc(s.grade)}</b><div class="small"><span class="pill ${esc(s.status)}" style="margin:2px 0 0;font-size:11.5px;padding:1px 8px">${ST[s.status] || ''}</span>${s.status !== 'soldout' ? leftHtml(s.avail_g) : ''}</div></span><span class="pp num" style="flex:none">${baht(s.price)}<small style="color:var(--ink-3);font-weight:400"> / kg</small></span>${s.status !== 'soldout' ? `<button class="addbtn" onclick="openSheet('${esc(p.slug)}','${esc(mid(mm, methods(p).indexOf(mm)))}','${esc(s.id || '')}')">เลือกสินค้า</button>` : ''}</div>`; }).join('')}`;
@@ -552,7 +556,7 @@ function vDetail(slug) {
       ${lineUrl('') || CART.length ? `<div class="ctas">${ctas}${p.status === 'soldout' ? '<div class="note">สินค้าหมดชั่วคราว · ทักถามรอบเข้าของถัดไปได้</div>' : ''}</div>` : ''}
     </div>
   </main>
-  ${lineUrl('') || CART.length ? `<div class="sticky"><div class="in">${ctas}</div></div>` : ''}`;
+  ${CART.length ? `<div class="sticky"><div class="in">${cartBar()}</div></div>` : ''}`;   // แถบล่างเหลือแค่ตะกร้า (มีของแล้วเท่านั้น)
 }
 
 /* ---------- Router ---------- */
