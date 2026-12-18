@@ -281,7 +281,7 @@ const grid = L => L.length ? `<div class="grid" style="margin-top:12px">${L.map(
 
 /* ---------- Cart · เก็บในเครื่องลูกค้า (ยังไม่จองสต็อก · ยังไม่สร้างออเดอร์) ----------
    รายการ = สินค้า + วิธีขาย/ไซซ์ + น้ำหนัก (kg) หรือปลาตัวที่เลือก + ราคาที่คำนวณ → เตรียมส่งต่อ Order Request (Phase ถัดไป) */
-const CART_KEY = 'tkcart:v1', KG_STEP = 0.5, KG_MIN = 0.5, KG_MAX = 100;
+const CART_KEY = 'tkcart:v1', KG_STEP = 1, KG_MIN = 1,   /* ขายตามกิโล: สั่งทีละ 1 kg */ KG_MAX = 100;
 let CART = []; try { CART = JSON.parse(localStorage.getItem(CART_KEY) || '[]'); if (!Array.isArray(CART)) CART = []; } catch (e) { CART = []; }
 let CART_NOTICE = '';
 const r2 = n => Math.round((+n || 0) * 100) / 100;
@@ -305,7 +305,7 @@ function reconcileCart() {
     if (it.size_id) { const s = Object.values(mm.sizes || {}).find(z => z.id === it.size_id); if (!s || s.status === 'soldout') { gone.push(`${it.product} ${it.grade}`); return false; } it.price_kg = s.price; it.grade = s.grade; }
     else it.price_kg = mm.price;
     if (it.kind === 'pcs') { if (mst(p, mm) === 'soldout') { gone.push(`${it.product} (ขายเป็นตัว)`); return false; } it.est_g = p.avg_piece_g || 0; const c = capPcs(it); if (it.pcs > c) { it.pcs = c; cut.push(`${it.product} เหลือ ${c} ตัว`); } }
-    if (it.kind === 'kg') { const c = capKg(it); if (c < KG_MIN) { gone.push(`${it.product}${it.grade ? ' ' + it.grade : ''}`); return false; } if (it.kg > c) { it.kg = c; cut.push(`${it.product}${it.grade ? ' ' + it.grade : ''} เหลือ ${kgTxt(c)}`); } }
+    if (it.kind === 'kg') { it.kg = Math.max(KG_MIN, Math.floor(+it.kg + 1e-9)); const c = capKg(it); if (c < KG_MIN) { gone.push(`${it.product}${it.grade ? ' ' + it.grade : ''}`); return false; } if (it.kg > c) { it.kg = c; cut.push(`${it.product}${it.grade ? ' ' + it.grade : ''} เหลือ ${kgTxt(c)}`); } }
     return true; });
   if (gone.length || cut.length) { CART_NOTICE = [gone.length ? 'นำออกจากตะกร้าเพราะสินค้าหมดแล้ว: ' + gone.join(', ') : '', cut.length ? 'ปรับจำนวนตามสินค้าที่เหลือ: ' + cut.join(', ') : ''].filter(Boolean).join(' · '); saveCart(); }
 }
@@ -315,7 +315,7 @@ function capOf(it) {
   if (it.kind === 'pack') { const k = packsOfM(mm).find(z => z.id === it.pack_id); return k && k.avail != null ? Math.max(0, +k.avail) : null; }
   if (it.kind !== 'kg') return null;
   const s = it.size_id ? Object.values(mm.sizes || {}).find(z => z.id === it.size_id) : null, g = s ? s.avail_g : mm.avail_g;
-  return g == null ? null : Math.min(KG_MAX, Math.floor(+g / 500) * 0.5);
+  return g == null ? null : Math.min(KG_MAX, Math.floor(+g / 1000));
 }
 const capKg = it => { const c = capOf(it); return c == null ? KG_MAX : c; };
 const capPk = it => { const c = capOf(it); return c == null ? 50 : c; };
@@ -350,14 +350,14 @@ function renderSheet() {
   ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="เลือกสินค้า">
     <div style="display:flex;align-items:flex-start;gap:10px"><div style="flex:1"><div style="font-size:18px;font-weight:700">${esc(p.name)}</div><div style="color:var(--ink-2)">${esc(s ? 'ตามไซซ์ · ' + s.grade : mm.name)} · ${baht(price)}/kg</div></div><button class="back" onclick="closeSheet()" aria-label="ปิด">✕</button></div>
     ${kind === 'kg' && SH.room < KG_MIN ? (SH.left != null ? `<p class="note" style="text-align:left;margin:12px 0 0">เหลือ ${fmtG(+SH.left)}${SH.have ? ` · ในตะกร้าแล้ว ${kgTxt(SH.have)}` : ''}</p>` : '') : kind === 'kg' ? `<div style="margin-top:16px;font-weight:600">น้ำหนักที่ต้องการ</div>
-      <div class="kgchips" style="margin-top:8px">${[0.5, 1, 2, 3].filter(k => k <= SH.room).map(k => `<button class="${SH.kg === k ? 'on' : ''}" onclick="SH.kg=${k};renderSheet()">${k}${k === 3 ? ' kg' : ''}</button>`).join('')}</div>
-      <div style="display:flex;align-items:center;gap:10px;margin-top:12px"><div class="stepper"><button onclick="SH.kg=Math.max(${KG_MIN},r2(SH.kg-${KG_STEP}));renderSheet()" aria-label="ลด">−</button><span class="num">${kgTxt(SH.kg)}</span><button onclick="SH.kg=Math.min(SH.room,r2(SH.kg+${KG_STEP}));renderSheet()" aria-label="เพิ่ม" ${SH.kg >= SH.room ? 'disabled style="opacity:.35"' : ''}>+</button></div><span class="note" style="margin:0">ปรับทีละ 0.5 kg</span></div>
-      ${SH.left != null ? `<p class="note" style="text-align:left;margin:8px 0 0">เหลือ ${fmtG(+SH.left)}${SH.have ? ` · ในตะกร้าแล้ว ${kgTxt(SH.have)}` : ''} · สั่งได้ทีละ 0.5 kg</p>` : ''}`
+      <div class="kgchips" style="margin-top:8px">${[1, 2, 3, 5].filter(k => k <= SH.room).map(k => `<button class="${SH.kg === k ? 'on' : ''}" onclick="SH.kg=${k};renderSheet()">${k} kg</button>`).join('')}</div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:12px"><div class="stepper"><button onclick="SH.kg=Math.max(${KG_MIN},r2(SH.kg-${KG_STEP}));renderSheet()" aria-label="ลด">−</button><span class="num">${kgTxt(SH.kg)}</span><button onclick="SH.kg=Math.min(SH.room,r2(SH.kg+${KG_STEP}));renderSheet()" aria-label="เพิ่ม" ${SH.kg >= SH.room ? 'disabled style="opacity:.35"' : ''}>+</button></div><span class="note" style="margin:0">ปรับทีละ 1 kg</span></div>
+      ${SH.left != null ? `<p class="note" style="text-align:left;margin:8px 0 0">เหลือ ${fmtG(+SH.left)}${SH.have ? ` · ในตะกร้าแล้ว ${kgTxt(SH.have)}` : ''} · สั่งได้ทีละ 1 kg</p>` : ''}`
     : `<div style="margin-top:16px;font-weight:600">จำนวนตัว</div>
       <div style="display:flex;align-items:center;gap:10px;margin-top:8px"><div class="stepper"><button onclick="SH.pcs=Math.max(1,SH.pcs-1);renderSheet()" aria-label="ลด">−</button><span class="num">${SH.pcs} ตัว</span><button onclick="SH.pcs=Math.min(capPcs({slug:SH.p.slug,method_id:mid(SH.mm,methods(SH.p).indexOf(SH.mm))}),SH.pcs+1);renderSheet()" aria-label="เพิ่ม">+</button></div>${est ? `<span class="note" style="margin:0">ตัวละประมาณ ${fmtG(est)}</span>` : ''}</div>`}
     ${kind === 'kg' && SH.room < KG_MIN ? '' : `<div class="pc-row" style="margin-top:14px"><span style="flex:1;color:var(--ink-2)">${kind === 'kg' ? `${kgTxt(SH.kg)} × ${baht(price)}` : `${SH.pcs} ตัว × น้ำหนักจริง × ${baht(price)}/kg`}</span><b class="num" style="font-size:18px">${kind === 'pcs' ? (est ? '≈ ' + baht(total) : 'คิดตามน้ำหนักจริง') : baht(total)}</b></div>
     <p class="note" style="text-align:left;margin:8px 0 0">ราคาจริงคิดตามน้ำหนักที่ชั่งตอนแพ็ก</p>`}
-    ${kind === 'kg' && SH.room < KG_MIN ? `<div class="notice" style="margin-top:14px">${SH.have ? 'ในตะกร้ามีครบจำนวนที่เหลือแล้ว' : 'ของเหลือไม่ถึง 0.5 kg'} · ต้องการเพิ่มทักแอดมินทาง LINE ได้เลยค่ะ</div>` : `<button class="cartbar" style="justify-content:center;margin-top:14px;border:0;cursor:pointer;font-size:16px" onclick="addFromSheet()">เพิ่มลงตะกร้า${kind === 'kg' || est ? ' · ' + (kind === 'pcs' ? '≈ ' : '') + baht(total) : ''}</button>`}</div>`;
+    ${kind === 'kg' && SH.room < KG_MIN ? `<div class="notice" style="margin-top:14px">${SH.have ? 'ในตะกร้ามีครบจำนวนที่เหลือแล้ว' : 'ของเหลือไม่ถึง 1 kg'} · ต้องการเพิ่มทักแอดมินทาง LINE ได้เลยค่ะ</div>` : `<button class="cartbar" style="justify-content:center;margin-top:14px;border:0;cursor:pointer;font-size:16px" onclick="addFromSheet()">เพิ่มลงตะกร้า${kind === 'kg' || est ? ' · ' + (kind === 'pcs' ? '≈ ' : '') + baht(total) : ''}</button>`}</div>`;
 }
 function closeSheet() { $('#shov')?.remove(); document.body.style.overflow = ''; SH = null; }
 function addFromSheet() {
