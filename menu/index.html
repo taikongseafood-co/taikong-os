@@ -470,14 +470,13 @@ function vPay(token) {
     <a class="wsbtn" href="./" data-nav style="margin-top:6px">กลับหน้าเมนู</a></main>`;
 }
 /* ข้อความแจ้งโอนทาง LINE: ทวนรายการ ยอด และที่อยู่จัดส่ง ให้ลูกค้าและร้านเช็กอีกครั้ง */
-function slipMsg(L, num) {
-  const out = ['แจ้งโอนเงิน' + (num ? ` · ออเดอร์ ${num}` : ''), '', '🧾 รายการที่สั่ง'];
+function slipMsg(L, num) {   // เลี่ยงคำว่า "ค่าส่ง" · ซ้ำกับ auto message ใน LINE OA
+  const out = ['✅ แจ้งชำระเงิน' + (num ? ` · ออเดอร์ ${num}` : ''), '', '🧾 รายการสั่งซื้อ'];
   (L.lines || []).forEach(t => out.push('• ' + t));
-  if (L.fee) out.push(`ค่าจัดส่ง ${baht(L.fee)}`);
-  out.push(`ยอดรวมทั้งหมด (รวมค่าส่ง) ${baht(L.total)}`, '', '📍 ที่อยู่จัดส่ง', `ชื่อ: ${L.name || '-'}`);
-  if (L.phone) out.push(`เบอร์: ${L.phone}`);
-  if (L.address) out.push(`ที่อยู่: ${L.address}`);
-  out.push('', 'รบกวนตรวจสอบรายการและที่อยู่ หากต้องการแก้ไข แจ้งในแชทนี้ได้เลยค่ะ', '(แนบสลิปด้านล่างค่ะ)');
+  if (L.fee) out.push(`🚚 จัดส่งทั่วประเทศ ${baht(L.fee)}`);
+  out.push(`💰 ยอดชำระทั้งสิ้น ${baht(L.total)}`, '', '📍 ที่อยู่สำหรับจัดส่ง', [L.name, L.phone].filter(Boolean).join(' · ') || '-');
+  if (L.address) out.push(L.address);
+  out.push('', 'รบกวนตรวจสอบรายการและที่อยู่อีกครั้ง หากต้องการแก้ไข แจ้งในแชทนี้ได้เลยค่ะ', '📎 แนบสลิปการโอนด้านล่างค่ะ');
   return out.join('\n');
 }
 async function pollOrder(token) {
