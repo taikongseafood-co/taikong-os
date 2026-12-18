@@ -450,7 +450,7 @@ async function submitOrder() {
   const req = {token, created_at:at, customer:{name, phone, address}, items, total, shipping_fee:fee, ...(note ? {note} : {})};
   let ok = false; try { const r = await fetch(DB_URL + '/.json', {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({['public/requests/' + rid]:req, ['public/holds/' + rid]:hold})}); ok = r.ok; } catch (e) {}
   if (!ok) { btn.disabled = false; btn.textContent = 'ลองอีกครั้ง'; return err('ส่งคำสั่งซื้อไม่สำเร็จ · ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่ หรือกลับไปตะกร้าแล้วส่งรายการทาง LINE'); }
-  try { localStorage.setItem(LAST_KEY, JSON.stringify({token, rid, total, fee, at, name, lines:CART.map(it => `${it.product} · ${itemLabel(it)} · ${itemQtyTxt(it)} = ${baht(lineTotal(it))}`)})); } catch (e) {}
+  try { localStorage.setItem(LAST_KEY, JSON.stringify({token, rid, total, fee, at, name, phone, address, lines:CART.map(it => `${it.product} · ${itemLabel(it)} · ${itemQtyTxt(it)} = ${baht(lineTotal(it))}`)})); } catch (e) {}
   CART = []; saveCart(); nav('?pay=' + token);
 }
 let PAY_T = null;
@@ -459,19 +459,31 @@ function vPay(token) {
   if (!L || L.token !== token) return `${topbar(true)}<main class="wrap" style="max-width:720px"><div class="empty">ไม่พบคำสั่งซื้อนี้ในเครื่อง<br><br><a class="chip on" href="../?o=${esc(token)}">ดูใบสรุปออเดอร์</a></div></main>`;
   const pp = PAY || {}, useImg = pp.qr_mode === 'image' && pp.qr_image, usePP = !useImg && pp.promptpay;
   setTimeout(() => { const el = $('#payqr'); if (el && usePP && window.QRCode) new QRCode(el, {text:promptpay(pp.promptpay, L.total), width:520, height:520, correctLevel:QRCode.CorrectLevel.M}); pollOrder(token); }, 0);
-  const slip = lineUrl(`แจ้งโอนเงิน\nคำสั่งซื้อของ ${L.name}\nยอด ${baht(L.total)}\n(แนบสลิปด้านล่างค่ะ)`);
+  const slip = lineUrl(slipMsg(L, ''));
   return `${topbar(false)}<main class="wrap" style="max-width:560px"><div class="okhead"><div style="font-size:40px">✅</div><h2 style="margin:6px 0 2px">ได้รับคำสั่งซื้อแล้ว</h2><div id="ordst" class="note" style="margin:0">ร้านกำลังรับออเดอร์เข้าระบบ…</div></div>
     <div class="box" style="text-align:center"><div style="color:var(--ink-2)">ยอดที่ต้องโอน</div><div class="num" style="font-size:34px;font-weight:700;color:var(--blue);padding:2px 0 4px">${baht(L.total)}</div>
       ${useImg ? `<div class="qrbox"><img src="${esc(pp.qr_image)}" alt="QR ชำระเงิน"></div><p class="note" style="margin:8px 0 0">สแกนแล้วใส่ยอด ${baht(L.total)}</p>` : usePP ? `<div class="qrbox" id="payqr" role="img" aria-label="QR พร้อมเพย์ ยอด ${baht(L.total)}"></div><p class="note" style="margin:8px 0 0">สแกนด้วยแอปธนาคาร ยอดเงินขึ้นให้อัตโนมัติ · กดค้างที่รูปเพื่อบันทึก</p>` : ''}
       ${pp.account_no ? `<div style="margin-top:12px;font-size:14px;color:var(--ink-2)">${esc(pp.bank || '')} <b class="num" style="color:var(--ink)">${esc(pp.account_no)}</b><br>${esc(pp.account_name || '')}</div>` : ''}</div>
-    ${slip ? `<a class="linebtn lg" style="margin-top:14px;width:100%" href="${esc(slip)}" target="_blank" rel="noopener">${LINE_SVG} โอนแล้ว ส่งสลิปทาง LINE</a>` : ''}
+    ${slip ? `<a id="slipbtn" class="linebtn lg" style="margin-top:14px;width:100%" href="${esc(slip)}" target="_blank" rel="noopener">${LINE_SVG} โอนแล้ว ส่งสลิปทาง LINE</a>` : ''}
     <div class="box"><b>รายการ</b>${(L.lines || []).map(t => `<div class="small" style="margin-top:6px;color:var(--ink-2)">${esc(t)}</div>`).join('')}${L.fee ? `<div class="small" style="margin-top:6px;color:var(--ink-2)">ค่าจัดส่ง ${baht(L.fee)}</div>` : ''}</div>
     <p class="note">กรุณาโอนภายในวันนี้ · ถ้ายังไม่ได้ชำระภายในวัน ออเดอร์จะถูกยกเลิกอัตโนมัติ</p>
     <a class="wsbtn" href="./" data-nav style="margin-top:6px">กลับหน้าเมนู</a></main>`;
 }
+/* ข้อความแจ้งโอนทาง LINE: ทวนรายการ ยอด และที่อยู่จัดส่ง ให้ลูกค้าและร้านเช็กอีกครั้ง */
+function slipMsg(L, num) {
+  const out = ['แจ้งโอนเงิน' + (num ? ` · ออเดอร์ ${num}` : ''), '', '🧾 รายการที่สั่ง'];
+  (L.lines || []).forEach(t => out.push('• ' + t));
+  if (L.fee) out.push(`ค่าจัดส่ง ${baht(L.fee)}`);
+  out.push(`ยอดรวมทั้งหมด (รวมค่าส่ง) ${baht(L.total)}`, '', '📍 ที่อยู่จัดส่ง', `ชื่อ: ${L.name || '-'}`);
+  if (L.phone) out.push(`เบอร์: ${L.phone}`);
+  if (L.address) out.push(`ที่อยู่: ${L.address}`);
+  out.push('', 'รบกวนตรวจสอบรายการและที่อยู่ หากต้องการแก้ไข แจ้งในแชทนี้ได้เลยค่ะ', '(แนบสลิปด้านล่างค่ะ)');
+  return out.join('\n');
+}
 async function pollOrder(token) {
   clearTimeout(PAY_T); if (!new URLSearchParams(location.search).get('pay')) return;
   try { const r = await fetch(`${DB_URL}/public/orders/${encodeURIComponent(token)}.json`, {cache:'no-store'}); const o = r.ok ? await r.json() : null; const el = $('#ordst');
+    if (o && o.order_number) { const L = getLast(), b = $('#slipbtn'); if (L && b && L.token === token) b.href = lineUrl(slipMsg(L, o.order_number)); }
     if (o && el) { el.innerHTML = `เลขออเดอร์ <b>${esc(o.order_number || '')}</b> · ${o.payment_status === 'paid' ? '✓ ร้านได้รับเงินแล้ว' : o.status === 'cancelled' ? 'ออเดอร์ถูกยกเลิก' : 'รอชำระเงิน'} · <a href="../?o=${esc(token)}">ดูใบสรุปออเดอร์</a>`;
       if (o.payment_status === 'paid' || o.status === 'cancelled') return; } } catch (e) {}
   PAY_T = setTimeout(() => pollOrder(token), 8000);
