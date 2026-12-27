@@ -109,6 +109,24 @@ h2.sec .more{margin-left:auto;font-size:13.5px;color:var(--blue);font-weight:500
 @media (min-width:900px){.search{order:0;flex:0 1 380px;margin-left:auto}.bar .grow{display:none}}
 .more-i{font-size:12px;color:var(--blue);margin-top:4px;font-weight:500}
 .upd{font-size:12.5px;color:var(--ink-3);margin:-4px 0 10px}
+.mini{margin:14px 0 4px;border-radius:16px;background:var(--navy);color:#fff;padding:12px 14px;display:flex;align-items:center;gap:10px}
+.mini .t{flex:1;font-size:13.5px;line-height:1.45;color:#C9D8EA}.mini .t b{color:#fff;font-size:15px}
+.mini a.go{background:#1668E3;color:#fff;border-radius:12px;padding:9px 14px;font-weight:600;font-size:14px;white-space:nowrap;text-decoration:none}
+.newstrip{margin:12px 0 0;padding:10px 14px;border-radius:14px;background:#EAF2FF;border:1px solid #CFE0FF;font-size:14px;line-height:1.6;color:var(--ink-2)}
+.newstrip b{color:var(--blue)}.newstrip a{color:var(--ink);font-weight:600;text-decoration:none}
+.newstrip.none{background:var(--surface-2);border-color:var(--line)}
+.today{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin:16px 0 4px;box-shadow:0 1px 2px rgba(11,37,69,.04)}
+.today .hd{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px}
+.today .hd small{margin-left:auto;font-weight:400;color:var(--ink-3);font-size:12.5px}
+.today .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.today .stats a{display:block;border-radius:14px;padding:10px 12px;background:var(--surface-2);color:var(--ink);text-decoration:none}
+.today .stats b{display:block;font-size:22px;line-height:1.2}
+.today .stats span{font-size:12.5px;color:var(--ink-2)}
+.today .stats a.n{background:#EAF2FF}.today .stats a.n b{color:var(--blue)}
+.today .stats a.g{background:#E9F8EF}.today .stats a.g b{color:#16803C}
+.today .stats a.y{background:#FFF6DB}.today .stats a.y b{color:#9A6700}
+.today .names{margin-top:10px;font-size:14px;color:var(--ink-2);line-height:1.7}
+.today .names a{color:var(--ink);font-weight:600;text-decoration:none;border-bottom:1px dashed var(--line)}
 .price{font-size:24px;font-weight:700;color:var(--blue)} .price small{font-size:14px;color:var(--ink-3);font-weight:400}
 .avgw{color:var(--ink-2);font-size:14px;margin-top:2px}
 .ctas{display:flex;flex-direction:column;gap:10px;margin-top:16px}
@@ -506,7 +524,38 @@ function vCart() {
 }
 
 /* ---------- Views ---------- */
+/* ✨ สรุปวันนี้ (หน้าแรก): ของเข้าใหม่วันนี้ · พร้อมส่ง · ใกล้หมด จากสต็อกจริง */
+const isToday = p => !!p.last_received && p.last_received >= ymd(new Date());
+const FILTERS = {new:{t:'🆕 ของเข้าใหม่วันนี้', f:p => isToday(p) && ['available', 'low'].includes(p.status)}, ready:{t:'🟢 พร้อมส่ง', f:p => ['available', 'low'].includes(p.status)}, low:{t:'🟡 ใกล้หมด รีบสั่ง', f:p => p.status === 'low'}};
+function todayBox() {
+  const L = CAT.list, nw = L.filter(FILTERS.new.f), rd = L.filter(FILTERS.ready.f), lo = L.filter(FILTERS.low.f);
+  if (!rd.length) return '';
+  const d = new Date(), th = d.toLocaleDateString('th-TH', {day:'numeric', month:'short'}), up = updatedText();
+  return `<section class="today" aria-label="สรุปวันนี้"><div class="hd">✨ สรุปวันนี้ · ${esc(th)}${up ? `<small>${esc(up)}</small>` : ''}</div>
+    <div class="stats">${nw.length ? `<a class="n" href="?c=all&f=new" data-nav><b class="num">${nw.length}</b><span>🆕 เข้าใหม่วันนี้</span></a>` : ''}
+      <a class="g" href="?c=all&f=ready" data-nav><b class="num">${rd.length}</b><span>🟢 พร้อมส่ง</span></a>
+      ${lo.length ? `<a class="y" href="?c=all&f=low" data-nav><b class="num">${lo.length}</b><span>🟡 ใกล้หมด</span></a>` : ''}</div>
+    ${nw.length ? `<div class="names">เข้าใหม่: ${nw.slice(0, 6).map(p => `<a href="?p=${encodeURIComponent(p.slug)}" data-nav>${esc(p.name)}</a>`).join(' · ')}${nw.length > 6 ? ` และอีก ${nw.length - 6} รายการ` : ''}</div>`
+      : `<div class="names">วันนี้ยังไม่มีของเข้าใหม่ · สินค้าพร้อมส่งจากสต็อกเดิม ${rd.length} รายการ</div>`}</section>`;
+}
+function vHomeB() {   // แบบกระชับ: banner บาง → แถบ "เข้าใหม่วันนี้" → การ์ดของเข้าวันนี้ (จอแรกเห็นของพร้อมราคา)
+  const m = CAT.meta, L = CAT.list, nw = L.filter(FILTERS.new.f), up = updatedText();
+  const fresh = L.filter(p => p.last_received && ['available', 'low'].includes(p.status)).sort((a, b) => b.last_received.localeCompare(a.last_received)).slice(0, 8);
+  const feat = L.filter(p => p.featured).slice(0, 8);
+  return `${topbar(false)}<main class="wrap">
+    <section class="mini"><div class="t"><b>${esc(m.tagline || 'ของทะเลสด คัดเกรด แช่แข็งพร้อมส่ง')}</b><br>สั่งและโอนได้เองทันที · 🚚 ส่งทั่วประเทศ</div><a class="go" href="?c=all" data-nav>🛒 ดูสินค้า</a></section>
+    ${nw.length ? `<div class="newstrip">🆕 <b>เข้าใหม่วันนี้:</b> ${nw.map(p => `<a href="?p=${encodeURIComponent(p.slug)}" data-nav>${esc(p.name)}</a>`).join(' · ')}${up ? ` <span style="color:var(--ink-3);font-size:12.5px">· ${esc(up)}</span>` : ''}</div>`
+      : `<div class="newstrip none">วันนี้ยังไม่มีของเข้าใหม่ · สินค้าด้านล่างพร้อมส่งจากสต็อกล่าสุด${up ? ` <span style="color:var(--ink-3);font-size:12.5px">· ${esc(up)}</span>` : ''}</div>`}
+    ${nw.length ? `<h2 class="sec">🆕 ของเข้าใหม่วันนี้<a class="more" href="?c=all&f=new" data-nav>ดูทั้งหมด ›</a></h2><div class="grid">${nw.slice(0, 6).map(card).join('')}</div>`
+      : fresh.length ? `<h2 class="sec">🌊 พร้อมส่งล่าสุด<a class="more" href="?c=all" data-nav>ดูทั้งหมด ›</a></h2><div class="hscroll">${fresh.map(card).join('')}</div>` : ''}
+    ${chips('')}
+    ${feat.length ? `<h2 class="sec">⭐ สินค้าแนะนำ</h2><div class="hscroll">${feat.map(card).join('')}</div>` : ''}
+    <h2 class="sec">สินค้าทั้งหมด <span style="font-weight:400;color:var(--ink-3);font-size:14px">${L.length} รายการ</span></h2>${legend()}
+    ${L.length ? grid(L) : '<div class="empty">ยังไม่มีสินค้าในเมนู</div>'}
+    <p class="foot">${esc(m.name || 'ไต้ก๋ง ซีฟู้ด')}${m.phone ? ' · ' + esc(m.phone) : ''}${m.line_id ? ' · LINE ' + esc(m.line_id) : ''}<br>${lineUrl('') ? `มีคำถามเพิ่มเติม? <a href="${esc(lineUrl('สวัสดีค่ะ สอบถามข้อมูลเพิ่มเติม'))}" target="_blank" rel="noopener">ทัก LINE</a> · ` : ''}ราคาปลีก · สนใจราคาส่งทักสอบถามทาง LINE</p></main>`;
+}
 function vHome() {
+  if ((window.HOME_V || 'b') === 'b') return vHomeB();
   const m = CAT.meta, L = CAT.list;
   const fresh = L.filter(p => p.last_received && ['available', 'low'].includes(p.status)).sort((a, b) => b.last_received.localeCompare(a.last_received)).slice(0, 8);
   const feat = L.filter(p => p.featured).slice(0, 8);
@@ -516,6 +565,7 @@ function vHome() {
       <div class="txt"><h1>${esc(m.tagline || 'ของทะเลสด คัดเกรด แช่แข็งพร้อมส่ง')}</h1><p>เลือกสินค้า ใส่ตะกร้า สั่งซื้อและโอนเงินได้เองทันที<br>🚚 ส่งทั่วประเทศ</p>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:14px"><a class="cartbar" href="?c=all" data-nav style="width:auto;margin:0;padding:12px 22px;font-size:16px;justify-content:center">🛒 เลือกสินค้าเลย</a>
         ${lineUrl('') ? `<a href="${esc(lineUrl('สวัสดีค่ะ สอบถามข้อมูลเพิ่มเติม'))}" target="_blank" rel="noopener" style="color:#cfe0ff;font-size:14px;text-decoration:underline;text-underline-offset:3px">มีคำถามเพิ่มเติม? ทัก LINE</a>` : ''}</div></div></section>
+    ${todayBox()}
     ${chips('')}
     ${fresh.length ? `<h2 class="sec">🌊 ของทะเลวันนี้<a class="more" href="?c=all" data-nav>ดูทั้งหมด ›</a></h2><div class="upd">สินค้าที่พร้อมส่งจากสต็อกล่าสุด${updatedText() ? ' · ' + updatedText() : ''}</div><div class="hscroll">${fresh.map(card).join('')}</div>` : ''}
     ${feat.length ? `<h2 class="sec">⭐ สินค้าแนะนำ</h2><div class="hscroll">${feat.map(card).join('')}</div>` : ''}
@@ -525,8 +575,8 @@ function vHome() {
 }
 function catFromParam(c) { if (c === 'all') return 'all'; const cats = [...new Set(CAT.list.map(p => p.category))]; return cats.find(x => x === c || catKey(x) === c) || c; }
 function vList(c) {
-  const cat = catFromParam(c), L = cat === 'all' ? CAT.list : CAT.list.filter(p => p.category === cat);
-  return `${topbar(true)}<main class="wrap"><h2 class="sec" style="margin-top:16px">${cat === 'all' ? 'สินค้าทั้งหมด' : (CAT_EMOJI[cat] || '') + ' ' + esc(cat)}</h2>${chips(cat)}${legend()}${grid(L)}</main>`;
+  const cat = catFromParam(c), F = FILTERS[new URLSearchParams(location.search).get('f')], L0 = cat === 'all' ? CAT.list : CAT.list.filter(p => p.category === cat), L = F ? L0.filter(F.f) : L0;
+  return `${topbar(true)}<main class="wrap"><h2 class="sec" style="margin-top:16px">${F ? F.t + ` <span style="font-weight:400;color:var(--ink-3);font-size:14px">${L.length} รายการ</span><a class="more" href="?c=all" data-nav>ดูทั้งหมด ›</a>` : cat === 'all' ? 'สินค้าทั้งหมด' : (CAT_EMOJI[cat] || '') + ' ' + esc(cat)}</h2>${chips(cat)}${legend()}${grid(L)}</main>`;
 }
 const norm = s => String(s || '').toLowerCase().replace(/[\s\-–—]+/g, '');
 function vSearch(q) {
