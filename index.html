@@ -69,6 +69,12 @@ a{color:var(--blue)}
 .nav a.on{background:var(--blue);color:#fff}
 .nav a .ic{width:20px;text-align:center}
 .nav .badge{margin-left:auto;background:var(--red);color:#fff;border-radius:99px;font-size:11px;padding:0 7px;line-height:18px}
+.nav .badge.mn{background:#16a34a}
+.mnav a{position:relative}.mnav .mb{position:absolute;top:0;left:calc(50% + 6px);background:#16a34a;color:#fff;border-radius:99px;font-size:10px;line-height:16px;padding:0 5px;font-weight:700}
+#mnpop{position:fixed;right:16px;bottom:16px;z-index:90;width:min(360px,calc(100vw - 32px));background:#fff;border:1px solid var(--line);border-left:5px solid #16a34a;border-radius:16px;box-shadow:0 12px 32px rgba(11,37,69,.22);padding:14px 16px;animation:mnin .25s ease-out}
+@media (max-width:899px){#mnpop{bottom:84px}}
+#mnpop h4{margin:0 0 6px;font-size:16px}#mnpop .it{display:flex;justify-content:space-between;gap:8px;font-size:14px;padding:4px 0;border-top:1px dashed var(--line)}
+@keyframes mnin{from{transform:translateY(16px);opacity:0}to{transform:none;opacity:1}}
 .side-foot{font-size:12px;color:#7F97B4;padding:10px 12px;border-top:1px solid rgba(255,255,255,.08)}
 .main{min-width:0;padding:26px 32px 60px;max-width:1280px;width:100%}
 .top{display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap}
@@ -644,6 +650,7 @@ function onRemote(val) {
   scheduleHeal();                                                               // G2: ตรวจ public/catalog ให้ตรงกับข้อมูลล่าสุด
   if (first) { setTimeout(() => { expireMenuOrders(); processRequests(); }, 500); return render(); }
   if (JSON.stringify(LASTFLAT) === JSON.stringify(prevFlat)) return;           // เป็นข้อมูลที่เราเพิ่งเขียนเอง
+  mnWatch();                                                                    // 🛒 แจ้งเตือนออเดอร์ใหม่จากเมนู (แม้กำลังกรอกฟอร์มอยู่)
   const busy = $('#ov') || /^#\/order\/(new|.+\/edit)/.test(location.hash) || location.hash.startsWith('#/settings');
   if (busy) { PENDING_REMOTE = true;
     if (F && !$('#ov') && /^#\/order\/(new|.+\/edit)/.test(location.hash)) {   // หน้าสร้าง/แก้ออเดอร์: อัปเดตข้อมูลลูกค้า + สต็อกที่ขายได้ทันที (ไม่ล้างที่กรอกไว้)
@@ -809,12 +816,46 @@ window.addEventListener('hashchange', () => {
   closeModal(); CUR_HASH = location.hash; render();
 });
 
+/* ═══════════ 🛒 แจ้งเตือนออเดอร์ใหม่จากเมนู (ทำงานขณะเปิดหลังบ้านค้างไว้) ═══════════ */
+const MN = {seen:new Set((() => { try { return JSON.parse(localStorage.getItem('tk_mn_seen') || '[]'); } catch (e) { return []; } })()), known:null, pop:[],
+  on:(() => { try { return localStorage.getItem('tk_mn_on') !== '0'; } catch (e) { return true; } })()};
+const isMenuOrder = o => o.source === 'menu' && o.status !== 'cancelled';
+function mnSave() { try { localStorage.setItem('tk_mn_seen', JSON.stringify([...MN.seen].slice(-500))); } catch (e) {} }
+const mnUnseen = () => DB.orders.filter(o => isMenuOrder(o) && !MN.seen.has(o.id));
+function mnSeen(ids) { let ch = false; ids.forEach(id => { if (!MN.seen.has(id)) { MN.seen.add(id); ch = true; } }); if (ch) mnSave(); MN.pop = MN.pop.filter(id => !MN.seen.has(id)); if (!MN.pop.length) $('#mnpop')?.remove(); }
+function mnWatch() {
+  if (!DB) return; const ids = DB.orders.filter(o => o.source === 'menu').map(o => o.id);
+  if (!MN.known) { MN.known = new Set(ids); if (!localStorage.getItem('tk_mn_init')) { mnSeen(ids); try { localStorage.setItem('tk_mn_init', '1'); } catch (e) {} } return; }   // ครั้งแรกที่ใช้: ถือว่าออเดอร์เก่าเห็นแล้ว
+  const fresh = DB.orders.filter(o => o.source === 'menu' && !MN.known.has(o.id)); ids.forEach(id => MN.known.add(id));
+  const ping = fresh.filter(o => isMenuOrder(o) && !MN.seen.has(o.id) && Date.now() - new Date(o.created_at || 0).getTime() < 6 * 3600e3);
+  if (!ping.length) return;
+  MN.pop.push(...ping.map(o => o.id)); mnPopup();
+  if (MN.on) { mnSound(); mnBrowserNotify(ping); }
+}
+function mnPopup() {
+  const os = MN.pop.map(id => DB.orders.find(o => o.id === id)).filter(Boolean); if (!os.length) return;
+  let el = $('#mnpop'); if (!el) { el = document.createElement('div'); el.id = 'mnpop'; el.setAttribute('role', 'alert'); document.body.appendChild(el); }
+  el.innerHTML = `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><h4>🛒 ออเดอร์ใหม่จากเมนู ${os.length > 1 ? `(${os.length})` : ''}</h4><div class="grow"></div><button class="btn sm ghost" aria-label="ปิด" onclick="mnSeen(MN.pop.slice())">✕</button></div>
+    ${os.slice(-4).map(o => `<div class="it"><span><b>${esc(o.order_number)}</b> · ${esc(C(o.customer_id).name)}</span><b>${baht(o.total)}</b></div>`).join('')}
+    <div class="row" style="margin-top:10px;gap:8px"><button class="btn pri sm" onclick="${os.length === 1 ? `mnSeen(['${os[0].id}']);go('#/order/${os[0].order_number}')` : `go('#/orders?src=menu')`}">ดูออเดอร์</button><span class="small muted">ลูกค้าสั่งเอง · รอโอน/ส่งสลิป</span></div>`;
+}
+let MN_AC = null;
+function mnSound() { try { MN_AC = MN_AC || new (window.AudioContext || window.webkitAudioContext)(); const ac = MN_AC; if (ac.state === 'suspended') ac.resume();
+  [[880, 0], [1318.5, .16]].forEach(([f, t]) => { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(ac.destination);
+    const t0 = ac.currentTime + t; g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.35, t0 + .02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + .45); o.start(t0); o.stop(t0 + .5); }); } catch (e) {} }
+function mnBrowserNotify(os) { try { if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+  const o = os[os.length - 1], n = new Notification(`🛒 ออเดอร์ใหม่จากเมนู${os.length > 1 ? ` (${os.length})` : ''}`, {body:`${o.order_number} · ${C(o.customer_id).name} · ${baht(o.total)}`, tag:'tk-menu-order'});
+  n.onclick = () => { window.focus(); go(os.length === 1 ? '#/order/' + o.order_number : '#/orders?src=menu'); n.close(); }; } catch (e) {} }
+async function mnToggle() {
+  if (!MN.on || ('Notification' in window && Notification.permission === 'default')) { MN.on = true; try { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); } catch (e) {} mnSound(); toast('🔔 เปิดแจ้งเตือนแล้ว · มีเสียงเมื่อมีออเดอร์ใหม่จากเมนู'); }
+  else { MN.on = false; toast('🔕 ปิดเสียงแจ้งเตือนแล้ว'); }
+  try { localStorage.setItem('tk_mn_on', MN.on ? '1' : '0'); } catch (e) {} render(); }
 function shell(active, title, sub, actions, body) {
-  const waiting = DB.orders.filter(o => o.status === 'waiting').length;
+  const waiting = DB.orders.filter(o => o.status === 'waiting').length, mnN = mnUnseen().length;
   return `<div class="app">
   <aside class="side">
     <a class="brand" href="#/dashboard" aria-label="กลับหน้าแรก">${logoMark()}<div><b>${esc(DB.settings.store.name_en || 'TAIKONG SEAFOOD')}</b><small>${esc(DB.settings.store.name)} · หลังบ้าน</small></div></a>
-    <nav class="nav">${NAV.map(([k, ic, l]) => `<a href="#/${k}" title="${l}" class="${active === k ? 'on' : ''}"><span class="ic">${ic}</span>${l}${k === 'orders' && waiting ? `<span class="badge">${waiting}</span>` : ''}</a>`).join('')}</nav>
+    <nav class="nav">${NAV.map(([k, ic, l]) => `<a href="#/${k}" title="${l}" class="${active === k ? 'on' : ''}"><span class="ic">${ic}</span>${l}${k === 'orders' && mnN ? `<span class="badge mn" title="ออเดอร์ใหม่จากเมนูที่ยังไม่ได้เปิดดู">🛒 ${mnN}</span>` : k === 'orders' && waiting ? `<span class="badge">${waiting}</span>` : ''}</a>`).join('')}</nav>
     <div class="side-foot"><div class="row sf-hide" style="gap:6px;flex-wrap:nowrap"><span class="dot-s" style="background:${ONLINE ? '#12925B' : '#E07A12'}"></span><span>${ONLINE ? 'ออนไลน์ · บันทึกอัตโนมัติ' : 'ออฟไลน์ · จะบันทึกเมื่อกลับมาออนไลน์'}</span></div><div class="sf-hide small" style="opacity:.6;margin-top:2px">เวอร์ชัน ${String(APP_BUILD).replace(/^(\d{4})(\d\d)(\d\d)$/, '$3/$2/$1')}${LAST_SYNC ? ' · อัปเดตล่าสุด ' + new Date(LAST_SYNC).toLocaleTimeString('th-TH', {hour:'2-digit', minute:'2-digit'}) : ''}</div>
       <div class="sf-hide" style="margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(USER?.email || '')}">${isOwner() ? '👑 เจ้าของร้าน' : '👤 ผู้ช่วย'} · ${esc(USER?.email || '')}</div><button class="btn sm sf-out" title="ออกจากระบบ" style="margin-top:8px;width:100%;background:transparent;color:#C4D4E8;border-color:rgba(255,255,255,.15)" onclick="logout()"><span class="sf-ic">🔒</span><span class="sf-hide">ออกจากระบบ</span></button></div>
   </aside>
@@ -824,7 +865,7 @@ function shell(active, title, sub, actions, body) {
   </main>
   <nav class="mnav">
     <a href="#/dashboard" class="${active === 'dashboard' ? 'on' : ''}"><span class="ic">🏠</span>Home</a>
-    <a href="#/orders" class="${active === 'orders' ? 'on' : ''}"><span class="ic">🧾</span>Orders</a>
+    <a href="${mnN ? '#/orders?src=menu' : '#/orders'}" class="${active === 'orders' ? 'on' : ''}"><span class="ic">🧾</span>Orders${mnN ? `<span class="mb">${mnN}</span>` : ''}</a>
     <a href="#/order/new" class="fab"><span class="ic">＋</span>สร้าง</a>
     <a href="#/tracking" class="${active === 'tracking' ? 'on' : ''}"><span class="ic">🚚</span>Tracking</a>
     <button onclick="moreSheet()" class="${['yield','cost','products','customers','reports','settings'].includes(active) ? 'on' : ''}"><span class="ic">☰</span>More</button>
@@ -924,10 +965,12 @@ function vOrders(q) {
   let os = DB.orders.slice().sort((a, b) => b.order_date.localeCompare(a.order_date) || b.order_number.localeCompare(a.order_number));
   if (st === 'weigh') os = os.filter(orderNeedsWeigh); else if (st !== 'all') os = os.filter(o => o.status === st);
   if (term) os = os.filter(o => o.order_number.toLowerCase().includes(term) || C(o.customer_id).name.toLowerCase().includes(term));
+  const src = q.src === 'menu' ? 'menu' : '', mAll = DB.orders.filter(o => o.source === 'menu'), mWait = mAll.filter(o => o.status === 'waiting').length;
+  if (src) os = os.filter(o => o.source === 'menu');
   const shown = os.slice(0, 80);
   const tabs = [['all', 'ทั้งหมด', DB.orders.length], ...STATUS.map(s => [s.id, s.label, DB.orders.filter(o => o.status === s.id).length])];
   const body = `<div class="card">
-    <div class="row" style="margin-bottom:12px"><div class="seg">${tabs.map(([k, l, n]) => `<button class="${st === k ? 'on' : ''}" onclick="go('#/orders?status=${k}${term ? '&q=' + encodeURIComponent(term) : ''}')">${l} <span class="num" style="opacity:.6">${n}</span></button>`).join('')}</div>
+    <div class="row" style="margin-bottom:12px"><div class="seg">${tabs.map(([k, l, n]) => `<button class="${st === k ? 'on' : ''}" onclick="go('#/orders?status=${k}${term ? '&q=' + encodeURIComponent(term) : ''}${src ? '&src=menu' : ''}')">${l} <span class="num" style="opacity:.6">${n}</span></button>`).join('')}</div>
     <div class="grow"></div>${shown.length ? `<button class="btn sm" onclick="selAll(${!shown.every(o => SEL.has(o.id))})">${shown.every(o => SEL.has(o.id)) ? 'ยกเลิกที่เลือก' : '☑ เลือกทั้งหมด'}</button>` : ''}<input class="in" style="max-width:240px;min-height:36px" placeholder="ค้นหาเลขออเดอร์ / ชื่อลูกค้า" value="${esc(q.q || '')}" onchange="go('#/orders?status=${st}&q='+encodeURIComponent(this.value))"></div>
     ${['paid', 'preparing'].includes(st) && shown.length ? `<div class="note" style="margin-bottom:10px">ติ๊กเลือกออเดอร์ แล้วคัดลอกข้อมูลจัดส่งหรือพิมพ์ใบปะหน้าได้ครั้งเดียว</div>` : ''}
     ${shown.length ? `<div class="tw"><table class="t cards ord"><thead><tr><th style="width:36px"><input type="checkbox" class="ck" aria-label="เลือกทั้งหมด" ${shown.every(o => SEL.has(o.id)) ? 'checked' : ''} onchange="selAll(this.checked)"></th><th>ออเดอร์</th><th>ลูกค้า</th><th>วันที่</th><th>สถานะ</th><th class="r">ยอดรวม</th><th class="r">กำไร</th></tr></thead><tbody>
@@ -935,7 +978,11 @@ function vOrders(q) {
     </tbody></table></div>${os.length > 80 ? `<div class="small muted" style="margin-top:10px">แสดง 80 จาก ${os.length} รายการ</div>` : ''}` : `<div class="empty">ไม่มีออเดอร์ในสถานะนี้<br><a class="btn pri" style="margin-top:12px" href="#/order/new">＋ สร้างออเดอร์</a></div>`}
   </div>`;
   window.__shown = shown.map(o => o.id);
-  return shell('orders', 'Orders', 'ออเดอร์ทั้งหมดของร้าน', `<a class="btn pri" href="#/order/new">＋ สร้างออเดอร์</a>`, body + selBar());
+  const notifOn = MN.on && !('Notification' in window && Notification.permission === 'default');
+  const srcBar = `<div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap"><div class="seg"><button class="${!src ? 'on' : ''}" onclick="go('#/orders?status=${st}')">ทุกช่องทาง</button><button class="${src ? 'on' : ''}" onclick="go('#/orders?status=${st}&src=menu')">🛒 จากเมนู <span class="num" style="opacity:.6">${mAll.length}</span></button></div>
+    ${mWait ? `<span class="small" style="color:var(--red)">รอโอน ${mWait} ออเดอร์จากเมนู</span>` : ''}<div class="grow"></div>
+    <button class="btn sm ${notifOn ? '' : 'pri'}" onclick="mnToggle()" title="เสียง + แจ้งเตือนเมื่อมีออเดอร์ใหม่จากเมนู (ต้องเปิดหลังบ้านค้างไว้)">${notifOn ? '🔔 แจ้งเตือนเปิดอยู่' : '🔕 เปิดแจ้งเตือนออเดอร์ใหม่'}</button></div>`;
+  return shell('orders', 'Orders', 'ออเดอร์ทั้งหมดของร้าน', `<a class="btn pri" href="#/order/new">＋ สร้างออเดอร์</a>`, srcBar + body + selBar());
 }
 
 const SEL = new Set();
@@ -3360,6 +3407,9 @@ function piecesSection(p) {
 function render() {
   if (!READY || !DB) { $('#root').innerHTML = authScreen(); return; }
   const {parts, q} = route(); const root = $('#root'); let html;
+  mnWatch();
+  if (parts[0] === 'order' && parts[1] && parts[1] !== 'new') { const oo = O(parts[1]); if (oo && oo.source === 'menu') mnSeen([oo.id]); }
+  if (parts[0] === 'orders' && q.src === 'menu') mnSeen(mnUnseen().map(o => o.id));
   switch (parts[0]) {
     case 'orders': html = vOrders(q); break;
     case 'order':
