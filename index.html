@@ -793,8 +793,9 @@ function exportCSV(name, rows) {
 
 /* ---------- Navigation ---------- */
 const NAV = [
-  ['dashboard','🏠','Dashboard'], ['orders','🧾','Orders'], ['yield','⚖️','Yield / Profit'], ['cost','💸','Monthly Cost'],
-  ['products','🦐','Products'], ['stock','📦','Stock'], ['quick','💬','รับของด่วน'], ['daily','📣','อัปเดตลูกค้า'], ['labels','🏷️','ฉลากสินค้า'], ['customers','👥','Customers'], ['tracking','🚚','Tracking Inbox'], ['reports','📊','Reports'], ['settings','⚙️','Settings'],
+  ['dashboard','🏠','Dashboard'], ['orders','🧾','Orders'],
+  ['products','🦐','Products'], ['stock','📦','Stock'], ['quick','💬','รับของด่วน'], ['daily','📣','อัปเดตลูกค้า'], ['labels','🏷️','ฉลากสินค้า'], ['customers','👥','Customers'], ['tracking','🚚','Tracking Inbox'],
+  ['yield','⚖️','Yield / Profit'], ['cost','💸','Monthly Cost'], ['reports','📊','Reports'], ['settings','⚙️','Settings'],
 ];
 function route() {
   const h = location.hash.replace(/^#\/?/, '') || 'dashboard';
