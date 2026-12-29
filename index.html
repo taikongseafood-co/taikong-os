@@ -3163,7 +3163,7 @@ async function dlImages(items, scope) {
   const s = DB.settings, F1 = "'IBM Plex Sans Thai','IBM Plex Sans',sans-serif", PER = 7, pages = [];
   try { await Promise.all(['400', '600', '700'].map(w => document.fonts.load(`${w} 30px 'IBM Plex Sans Thai'`))); } catch (e) {}
   const logo = s.store.logo ? await loadImg(s.store.logo).catch(() => null) : null;
-  const thumbs = await Promise.all(items.map(async x => { if (!/^rtdb:/.test(x.p.image_url || '')) return null; try { const t = await Backend.get('public/catalog_images/' + slugOf(x.p) + '/thumb'); return t ? await loadImg(t) : null; } catch (e) { return null; } }));
+  const thumbs = await Promise.all(items.map(async x => { if (!/^rtdb:/.test(x.p.image_url || '')) return null; try { const t = await Backend.get('public/catalog_images/' + slugOf(x.p) + '/thumb'), src = t && (t.data || (typeof t === 'string' ? t : '')); return src ? await loadImg(src) : null; } catch (e) { return null; } }));
   const qr = await qrCanvas(menuUrl()).catch(() => null);
   for (let i = 0; i < Math.max(1, items.length); i += PER) pages.push(items.slice(i, i + PER).map((x, k) => ({...x, img:thumbs[i + k]})));
   return pages.map((pg, pi) => {
